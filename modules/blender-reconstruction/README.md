@@ -28,6 +28,14 @@ The reconstruction method is still to be selected. Do not assume that 2D detecti
 - Asset manifest with source references, units, transform, and validation status.
 - Warnings for inferred, manually authored, or unavailable geometry.
 
+## Codex-assisted scene work
+
+The initial interactive path uses [blender-chatgpt-mcp](https://github.com/bakaroart/blender-chatgpt-mcp), a separate local MCP bridge registered in the Real2Sim Codex project config. Setup steps and limitations are documented in [Codex + Blender MCP workflow](../../docs/codex-blender-mcp.md).
+
+The selected target is Blender **5.3.1**. The bridge upstream says Blender 5.1+ and reports tests on 5.1.2; Real2Sim has not yet validated 5.3.1. Keep this integration experimental until the manual compatibility slice succeeds.
+
+The current bridge can inspect and edit scenes, render previews, and save `.blend` copies. It does not expose a Real2Sim-aware asset exporter or manifest generator. Export and metadata capture remain explicit handoff steps; do not describe this as an automated reconstruction pipeline.
+
 ## Boundary with MuJoCo
 
 MuJoCo should consume exported assets and explicit scene/physics configuration. It should not depend on Blender being open or on hidden Blender object names.
@@ -39,6 +47,7 @@ MuJoCo should consume exported assets and explicit scene/physics configuration. 
 - Source observation references are preserved.
 - Mesh validity and export warnings are recorded.
 - No machine-specific file paths are required.
+- Blender 5.3.1 and the selected bridge revision pass the documented manual validation slice before project use.
 
 ## Status
 
