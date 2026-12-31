@@ -17,6 +17,13 @@
 - `docs/video/real2sim-demo.mp4` and `docs/images/demo-preview.gif` show the website building a model from the same 16 photos.
 - `docs/images/website-home.jpg` is a screenshot of this project's website. Its background, also seen in the video, is the Dubai clip listed under Website assets.
 
+## Drone mapping example
+
+- Dataset: [Sheffield Cross](https://github.com/pierotofy/drone_dataset_sheffield_cross) by Piero Toffanin, 40 of its 172 photos.
+- License: Unlicense (public domain).
+- `docs/images/drone-stages.jpg` and `docs/images/drone-cars.jpg` show one of the photos, and `drone-stages.jpg` and `drone-model.jpg` show the model this project built from them. The full photo set is not in this repository.
+- The car boxes come from the pre-trained [YOLOv9-t VisDrone preview](https://huggingface.co/ander-alvarez/visdrone-yolo9-preview) model.
+
 ## Separate 2D vision experiment
 
 - Dataset: Oxford-IIIT Pet, official train/test split and trimap annotations.

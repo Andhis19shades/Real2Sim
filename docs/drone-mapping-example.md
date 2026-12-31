@@ -2,6 +2,8 @@
 
 40 public drone photos of a neighbourhood went through the normal Real2Sim pipeline and became a 3D model. A pre-trained YOLO model then marked cars in the same 40 photos.
 
+![The 3D model seen from above at an angle, with a road, houses, tennis courts, a car park and trees](images/drone-model.jpg)
+
 ## Result
 
 | | |
@@ -11,7 +13,9 @@
 | Peak memory | about 5.0 GB |
 | Model size | 176,160 vertices, 349,868 faces |
 | Average position error in the photos | 0.90 pixels |
-| Car marking | 246 boxes in 33 of 40 photos, 37 s, about 270 MB |
+| Car marking (separate step) | 246 boxes in 33 of 40 photos, 37 s, about 270 MB |
+
+All measured values are in [`results/sheffield-cross.json`](results/sheffield-cross.json).
 
 COLMAP worked out where each photo was taken, OpenMVS made the dense points, and Open3D made the surface.
 
@@ -36,6 +40,8 @@ Sheffield Cross already placed every photo before the fix, so there the gain was
 - The houses, road, car park and tennis courts are recognisable in the model.
 - As a shape check, the model was fitted to 5 surveyed ground points. The typical horizontal difference was 0.47 m. Heights could not be checked, because the file has only placeholder heights.
 - In one car park photo checked by hand (DJI_0211), 18 of 20 cars were marked and no box was wrong.
+
+![The car park in photo DJI_0211, with boxes around 18 cars](images/drone-cars.jpg)
 
 ## What did not work
 

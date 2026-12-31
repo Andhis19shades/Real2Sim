@@ -12,6 +12,16 @@ Real2Sim works out where each photo was taken, measures millions of 3D points, b
 
 <sub>Made by this pipeline from 16 photos by [Piero Toffanin](https://github.com/pierotofy/dataset_banana) (MIT).</sub>
 
+## Drone mapping
+
+![Three pictures: one drone photo of a neighbourhood, the 3D model built from 40 such photos, and the car park with a box around each marked car](docs/images/drone-stages.jpg)
+
+40 drone photos of a neighbourhood became one 3D model, with all 40 placed. A pre-trained YOLO model, which I did not train, then marked cars in the same photos.
+
+An earlier drone test had placed only 26 of 40 photos. The pipeline was losing the camera details stored in each photo, and fixing that raised it to 30. Most of the other 10 overlap too little with their neighbours. **[What worked, what failed and why](docs/drone-mapping-example.md)**
+
+<sub>Photos: [Sheffield Cross](https://github.com/pierotofy/drone_dataset_sheffield_cross) by Piero Toffanin (public domain).</sub>
+
 ## Results
 
 Measured on an Apple Silicon Mac with 16 GB of memory, using the CPU for reconstruction.
@@ -20,13 +30,14 @@ Measured on an Apple Silicon Mac with 16 GB of memory, using the CPU for reconst
 |---|---|---|---|---|---|---|
 | [Bananas](docs/results/bananas.json), 16 photos | 15 of 16 | 0.50 px | 2,075,498 | 255,215 | 2 min 41 s | 4.4 GB |
 | [Desk, TUM fr1/xyz](docs/results/tum-fr1-xyz.json), 120 video frames | 105 of 105 kept\* | 0.97 px | 34,525 | 63,245 | 1 min 22 s | 0.9 GB |
+| [Neighbourhood by drone](docs/results/sheffield-cross.json), 40 photos | 40 of 40 | 0.90 px | 6,320,870 | 349,868 | 10 min 36 s | 5.0 GB |
 | [Woodland from the air](docs/results/aerial-forest.json), 40 photos | 26 of 40 | 0.91 px | 422,171 | 54,766 | 3 min 0 s | 5.2 GB |
 
 \* 15 near-duplicate frames were removed first. This run used earlier, lighter settings, so its point count and time are not comparable with the others.
 
-All three models loaded in MuJoCo and completed 500 physics steps with a test ball touching the model.
+All four models loaded in MuJoCo and completed 500 physics steps with a test ball touching the model.
 
-**What these numbers do not show:** fit error says how well the matched points agree with the photos, not how accurate the model is in the real world. No model has been compared with real measurements yet. The woodland run is the weakest result: 14 of its 40 photos could not be placed.
+**What these numbers do not show:** fit error says how well the matched points agree with the photos, not how accurate the model is in the real world. Only the drone model has been checked against survey points: after fitting it to 5 of them, the typical horizontal difference was 0.47 m. The woodland run is the weakest result: 14 of its 40 photos could not be placed. It was made before the camera fix described above.
 
 ## How it works
 
@@ -53,7 +64,7 @@ A React and Three.js site on top of a FastAPI backend. Upload photos or video, o
 These experiments are separate from the 3D pipeline.
 
 - **Trained from scratch:** a small U-Net (386,497 parameters) on 256 Oxford-IIIT Pet images, tested on 128 others. It reached 0.68 precision and recall and 0.60 mAP at IoU 0.50, and 0.48 mean mask IoU. This is a small learning experiment, not a competitive model. [Full report](docs/results/oxford-pet.json)
-- **Drone images:** the website can detect vehicles and people in one aerial image with an existing YOLOv9-t model. I did not train that model, and its accuracy has not been measured here.
+- **Drone images:** the website can detect vehicles and people in one aerial image with an existing YOLOv9-t model, and a separate command marks vehicles in all photos of a finished run. I did not train that model, and its accuracy has not been measured against labels here.
 
 ## A failure and its fix: the laptop that fell over
 
@@ -94,7 +105,7 @@ backend/.venv/bin/python -m backend.cli serve
 cd frontend && npm ci && npm run dev
 ```
 
-Run the 48 automated tests:
+Run the 54 automated tests:
 
 ```bash
 backend/.venv/bin/python -m pip install -r backend/requirements-vision.txt 'pytest==9.0.2' 'httpx==0.28.1'
