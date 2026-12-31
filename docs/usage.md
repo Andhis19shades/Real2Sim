@@ -194,4 +194,4 @@ The button asks for the visitor's location and builds the 700 m around it in the
 - Ground height: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles), averaged over about 60 m so that roofs and trees do not show as lumps.
 - Satellite picture: [EOxCloudless 2024](https://cloudless.eox.at/license-non-commercial), about 10 m per pixel, for non-commercial use, with the mapped roads drawn on it.
 
-For a sharp picture, put `VITE_ARCGIS_KEY=...` in the ignored file `frontend/.env.local` before building. The page then uses Esri World Imagery. The key is visible in the built page, so limit it to basemaps and to the site's address in the ArcGIS account. One view loads about 200 to 250 tiles.
+For a sharp picture, put `VITE_ARCGIS_KEY=...` in the ignored file `frontend/.env.local` before building. The page then uses Esri World Imagery. The key is visible in the built page, so limit it to basemaps and to the site's address in the ArcGIS account, and leave pay-as-you-go off. When tested on 1 January 2027, the picture service itself answered other addresses too, so the free monthly limit is the real cap. One view loads about 200 to 250 tiles.

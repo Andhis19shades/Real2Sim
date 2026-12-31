@@ -8,7 +8,7 @@ export type AreaView = 'all' | 'known' | 'ground'
 export type AreaFacts = { buildings: number | null; known: number | null; estimated: number | null; relief: number | null; sharp: boolean | null; roads: boolean; credit: { text: string; link: string } | null }
 type Props = { place: Place; view: AreaView; resetToken: number; onFacts: (facts: AreaFacts) => void }
 
-const COLORS: Record<Building['source'], number> = { map: 0x71baf0, estimate: 0x6fc9a8, unknown: 0xa9a396 }
+const COLORS: Record<Building['source'], number> = { map: 0x7fafd8, estimate: 0x9cc4ae, unknown: 0xb3aba0 }
 
 export default function AreaPreview({ place, view, resetToken, onFacts }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null)
