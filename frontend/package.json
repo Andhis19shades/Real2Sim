@@ -10,7 +10,10 @@
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
+    "@mapbox/vector-tile": "3.0.0",
     "lucide-react": "1.97.0",
+    "pbf": "5.2.1",
+    "pmtiles": "4.5.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "three": "0.188.0"

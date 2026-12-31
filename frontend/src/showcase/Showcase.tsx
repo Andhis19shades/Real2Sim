@@ -1,5 +1,7 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUpRight, RotateCcw } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, LocateFixed, RotateCcw } from 'lucide-react'
+import type { AreaFacts, AreaView } from '../area/AreaPreview'
+import type { Place } from '../area/data'
 import type { PreviewMode } from '../components/ThreePreview'
 import HomeStory from '../components/HomeStory'
 import VehiclePhotos from '../components/VehiclePhotos'
@@ -9,9 +11,11 @@ import type { ShowcaseModel } from './api'
 import { models } from './api'
 
 const ThreePreview = lazy(() => import('../components/ThreePreview'))
+const AreaPreview = lazy(() => import('../area/AreaPreview'))
 
 const CODE = 'https://github.com/Andhis19shades/Real2Sim'
 const VIEWS: Array<[PreviewMode, string]> = [['mesh', 'Mesh'], ['pointcloud', 'Points'], ['dense', 'Dense points'], ['collision', 'Collision'], ['cameras', 'Cameras']]
+const AREA_VIEWS: Array<[AreaView, string]> = [['all', 'Buildings'], ['known', 'Known heights'], ['ground', 'Ground']]
 const STEPS: Array<[string, string, string]> = [
   ['Check the photos', 'Broken, blurry and near-duplicate photos are found first.', 'OpenCV, FFmpeg'],
   ['Find the cameras', 'Photos are matched to work out where each one was taken.', 'COLMAP'],
@@ -24,6 +28,9 @@ const STEPS: Array<[string, string, string]> = [
 
 const count = (value: number | null) => value === null ? '—' : value.toLocaleString('en-US')
 const duration = (value: number | null) => value === null ? '—' : `${Math.floor(Math.round(value) / 60)}m ${Math.round(value) % 60}s`
+const locationProblem = (error: GeolocationPositionError) => error.code === error.PERMISSION_DENIED
+  ? 'Location was not shared, so nothing has changed. To change that, allow location for this site in your browser and press the button again.'
+  : 'Your browser could not find your location, so nothing has changed. You can press the button again.'
 const show = (id: string) => document.getElementById(id)?.scrollIntoView()
 
 export default function Showcase() {
@@ -34,6 +41,12 @@ export default function Showcase() {
   const [reset, setReset] = useState(0)
   const [near, setNear] = useState(false)
   const [solid, setSolid] = useState(false)
+  const [place, setPlace] = useState<Place | null>(null)
+  const [asking, setAsking] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [areaView, setAreaView] = useState<AreaView>('all')
+  const [area, setArea] = useState<AreaFacts | null>(null)
+  const requestRef = useRef(0)
   const frameRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => { models().then(setList, () => setFailed(true)) }, [])
@@ -57,9 +70,46 @@ export default function Showcase() {
     return () => watcher.disconnect()
   }, [])
 
+  const choose = (id: string) => {
+    requestRef.current += 1
+    setAsking(false)
+    setProblem(null)
+    setPlace(null)
+    setChosen(id)
+    setView('mesh')
+  }
+
+  // The location is kept only while the area is on screen. It is never stored.
+  const showArea = () => {
+    if (!navigator.geolocation) {
+      setProblem('This browser cannot share a location, so nothing has changed.')
+      return
+    }
+    const current = requestRef.current += 1
+    setAsking(true)
+    setProblem(null)
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      if (requestRef.current !== current) return
+      setAsking(false)
+      setArea(null)
+      setAreaView('all')
+      setReset(0)
+      setPlace({ latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy })
+    }, (error) => {
+      if (requestRef.current !== current) return
+      setAsking(false)
+      setProblem(locationProblem(error))
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 })
+  }
+
   const drone = list.find((item) => item.run_id === 'drone') ?? null
   const model = list.find((item) => item.run_id === chosen) ?? null
-  const facts: Array<[string, string]> = model ? [
+  const facts: Array<[string, string]> = place ? [
+    ['Area shown', '700 × 700 m'],
+    ['Buildings drawn', count(area?.buildings ?? null)],
+    ['With a height in the map', count(area?.known ?? null)],
+    ['Ground rise, about', area?.relief == null ? '—' : `${Math.round(area.relief)} m`],
+  ] : model ? [
     ['Photos placed', count(model.registered_images)],
     ['Dense points measured', count(model.dense_point_count)],
     ['Mesh faces', count(model.mesh_faces)],
@@ -96,24 +146,41 @@ export default function Showcase() {
         <div className="home-body">
           <section className="latest-model" id="model-viewer">
             <div className="section-heading"><div>
-              <h2>{model?.dataset ?? 'Finished models'}</h2>
-              <p>{failed ? 'The models could not load. Please reload the page.' : model ? <>Built by Real2Sim from <a href={model.source} target="_blank" rel="noreferrer">{model.source_name}</a>.</> : 'Loading the models.'}</p>
+              <h2>{place ? 'Your area' : model?.dataset ?? 'Finished models'}</h2>
+              <p>{place
+                ? <>Made in your browser from public map data. Real2Sim did not scan this place.{place.accuracy > 300 ? ` Your browser only knew your location to within about ${place.accuracy >= 1000 ? `${Math.round(place.accuracy / 1000)} km` : `${Math.round(place.accuracy / 100) * 100} m`}, so this may not be the right spot.` : ''}</>
+                : failed ? 'The models could not load. Please reload the page.' : model ? <>Built by Real2Sim from <a href={model.source} target="_blank" rel="noreferrer">{model.source_name}</a>.</> : 'Loading the models.'}</p>
             </div>
-              <div className="heading-actions" role="group" aria-label="Choose a model">{list.map((item) => <button key={item.run_id} className={`button ${item.run_id === chosen ? 'button-primary' : 'button-secondary'}`} aria-pressed={item.run_id === chosen} onClick={() => { setChosen(item.run_id); setView('mesh') }}>{item.run_id === 'drone' ? 'Neighbourhood' : 'Bananas'}</button>)}</div>
+              <div className="heading-actions" role="group" aria-label="Choose a model">
+                {list.map((item) => <button key={item.run_id} className={`button ${!place && item.run_id === chosen ? 'button-primary' : 'button-secondary'}`} aria-pressed={!place && item.run_id === chosen} onClick={() => choose(item.run_id)}>{item.run_id === 'drone' ? 'Neighbourhood' : 'Bananas'}</button>)}
+                <button className={`button ${place ? 'button-primary' : 'button-secondary'}`} aria-pressed={Boolean(place)} aria-describedby="area-privacy" disabled={asking} onClick={showArea}><LocateFixed size={16} />{asking ? 'Waiting for permission' : 'Show my area'}</button>
+              </div>
             </div>
+            <p className="area-privacy" id="area-privacy">Show my area asks for your location. This site does not save it. The map services receive the area they need to draw.</p>
+            {problem && <p className="area-problem" role="status">{problem}</p>}
             <div className="model-frame" ref={frameRef}>
-              {near && model
-                ? <Suspense fallback={<div className="viewer-stage" />}><ThreePreview runId={model.run_id} artifacts={model.available_artifacts} mode={view} resetToken={reset} /></Suspense>
-                : <div className="viewer-stage" />}
+              {place
+                ? <Suspense fallback={<div className="viewer-stage" />}><AreaPreview place={place} view={areaView} resetToken={reset} onFacts={setArea} /></Suspense>
+                : near && model
+                  ? <Suspense fallback={<div className="viewer-stage" />}><ThreePreview runId={model.run_id} artifacts={model.available_artifacts} mode={view} resetToken={reset} /></Suspense>
+                  : <div className="viewer-stage" />}
               <div className="viewer-toolbar">
                 <div className="viewer-tabs" role="tablist" aria-label="What to show">
-                  {VIEWS.map(([mode, label]) => <button key={mode} role="tab" aria-selected={view === mode} className={view === mode ? 'selected' : ''} onClick={() => setView(mode)}>{label}</button>)}
+                  {place
+                    ? AREA_VIEWS.map(([mode, label]) => <button key={mode} role="tab" aria-selected={areaView === mode} className={areaView === mode ? 'selected' : ''} onClick={() => setAreaView(mode)}>{label}</button>)
+                    : VIEWS.map(([mode, label]) => <button key={mode} role="tab" aria-selected={view === mode} className={view === mode ? 'selected' : ''} onClick={() => setView(mode)}>{label}</button>)}
                 </div>
                 <button className="icon-button reset-view" aria-label="Reset 3D view" title="Reset view" onClick={() => setReset((value) => value + 1)}><RotateCcw size={16} /></button>
               </div>
             </div>
-            {model && <dl className="model-facts">{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
-            <p className="showcase-note">To load quickly, Dense points shows a sample of 400,000 points. The models have no real-world size set, and areas no photo saw have holes.</p>
+            {place && <p className="area-credit">
+              {area?.credit && <><a href={area.credit.link} target="_blank" rel="noreferrer">{area.credit.text}</a>. </>}
+              Buildings: <a href="https://overturemaps.org" target="_blank" rel="noreferrer">Overture Maps Foundation</a>, with <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>, Google Open Buildings and Microsoft (ODbL). Ground height: <a href="https://registry.opendata.aws/terrain-tiles" target="_blank" rel="noreferrer">Terrain Tiles</a>, from <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">SRTM and other public sources</a>.
+            </p>}
+            {(place || model) && <dl className="model-facts">{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+            {place
+              ? <p className="showcase-note">Buildings are simple blocks. Most have no height in the public maps, so those are drawn at the same 6 m and coloured grey. Where only the number of floors is known, each floor counts as 3 m. Some buildings may be missing or out of date.{area?.sharp === false ? ' This satellite picture shows about 10 m per pixel, so houses are not visible in it.' : ''}{area?.roads ? ' Roads are drawn from the map, not to their real width.' : ''}</p>
+              : <p className="showcase-note">To load quickly, Dense points shows a sample of 400,000 points. The models have no real-world size set, and areas no photo saw have holes.</p>}
           </section>
 
           <div id="cars">{drone && <VehiclePhotos runId={drone.run_id} />}</div>
