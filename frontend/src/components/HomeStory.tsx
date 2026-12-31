@@ -68,8 +68,8 @@ export default function HomeStory({ run, working, onUpload, onOpenModel }: Props
     },
     {
       title: 'Then things can land on it',
-      body: 'Collision shapes are built from the mesh, and MuJoCo checks that contact holds up.',
-      fact: run?.simulation_passed ? `Passed ${count(run.simulation_steps)} physics steps` : null,
+      body: 'Collision shapes are built from the mesh, and MuJoCo drops a test ball to check that the physics runs.',
+      fact: run?.simulation_passed ? `Ran ${count(run.simulation_steps)} physics steps` : null,
     },
   ]
   const active = Math.round(progress)

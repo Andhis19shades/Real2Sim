@@ -24,7 +24,7 @@ const pageInfo: Record<PageId, { title: string; subtitle: string }> = {
   sfm: { title: 'COLMAP / SfM', subtitle: 'Inspect sparse reconstruction, registration and reprojection diagnostics.' },
   dense: { title: 'Dense reconstruction', subtitle: 'Review OpenMVS output and dense point cloud artifacts.' },
   geometry: { title: 'Geometry processing', subtitle: 'Inspect mesh statistics and collision decomposition.' },
-  simulation: { title: 'Simulation lab', subtitle: 'Review MuJoCo validation and run a fresh physics check.' },
+  simulation: { title: 'Simulation lab', subtitle: 'Drop a test ball on the model and run a fresh physics check.' },
   drone: { title: 'Drone vision lab', subtitle: 'Run the separate VisDrone detector and inspect its saved results.' },
   runs: { title: 'Runs & reports', subtitle: 'Open manifests, artifacts, metrics and downloadable reports.' },
   logs: { title: 'Logs', subtitle: 'Read structured execution records from a selected pipeline run.' },
@@ -127,11 +127,13 @@ function App() {
   const [menu, setMenu] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
+  const activeJobRef = useRef<string | null>(null)
+  activeJobRef.current = activeJobId
   const navRef = useRef<HTMLElement | null>(null)
   const toolsRef = useRef<HTMLDivElement | null>(null)
   const [previewMode, setPreviewMode] = useState<PreviewMode>('mesh')
   const [previewReset, setPreviewReset] = useState(0)
-  const [simulationResult, setSimulationResult] = useState<Record<string, any> | null>(null)
+  const [simulationResult, setSimulationResult] = useState<{ runId: string; result: Record<string, any> } | null>(null)
   const [simulationBusy, setSimulationBusy] = useState(false)
   const [logRecords, setLogRecords] = useState<Array<Record<string, unknown>> | null>(null)
 
@@ -173,11 +175,28 @@ function App() {
       return
     }
     let active = true
+    const id = selectedRunId
     setRunError(null)
-    api.run(selectedRunId).then((value) => {
+    api.run(id).then((value) => {
       if (active) setRunDetails(value)
-    }).catch((error: unknown) => {
-      if (active) setRunError(error instanceof Error ? error.message : 'Run details unavailable')
+    }).catch(async (error: unknown) => {
+      if (!active) return
+      // A run that has only just started may not have its files yet, so leave the active job alone.
+      if ((error as { status?: number }).status === 404 && id !== activeJobRef.current) {
+        const fresh = await api.dashboard().catch(() => null)
+        if (!active) return
+        if (fresh && fresh.latest_run?.run_id !== id) {
+          setRunDetails(null)
+          setViewedRunId((current) => current === id ? null : current)
+          setSelectedRunId((current) => current === id ? fresh.latest_run?.run_id ?? null : current)
+          setDashboard(fresh)
+          setToast(fresh.latest_run ? 'That run was deleted. Showing the latest one.' : 'That run was deleted.')
+          return
+        }
+      }
+      // Never leave another run's details beside this run's error.
+      setRunDetails((current) => current?.run.run_id === id ? current : null)
+      setRunError(error instanceof Error ? error.message : 'Run details unavailable')
     })
     return () => { active = false }
   }, [selectedRunId, dashboard?.generated_at_utc])
@@ -309,8 +328,9 @@ function App() {
   }
 
   const currentRun = useMemo(() => {
-    if (runDetails) return runDetails.run
-    return dashboard?.recent_runs.find((run) => run.run_id === selectedRunId) ?? dashboard?.latest_run ?? null
+    if (!selectedRunId) return dashboard?.latest_run ?? null
+    if (runDetails?.run.run_id === selectedRunId) return runDetails.run
+    return dashboard?.recent_runs.find((run) => run.run_id === selectedRunId) ?? null
   }, [runDetails, dashboard, selectedRunId])
   const selectedArtifacts = useMemo(() => (
     runDetails && runDetails.run.run_id === selectedRunId && runDetails.manifest?.artifacts
@@ -374,16 +394,16 @@ function App() {
           {page === 'sfm' && <SfMPage runId={selectedRunId} run={currentRun} artifacts={selectedArtifacts} />}
           {page === 'dense' && <DensePage runId={selectedRunId} run={currentRun} artifacts={selectedArtifacts} health={health} />}
           {page === 'geometry' && <GeometryPage runId={selectedRunId} run={currentRun} artifacts={selectedArtifacts} />}
-          {page === 'simulation' && <SimulationPage runId={selectedRunId} run={currentRun} simulation={simulationResult} busy={simulationBusy} onSimulate={async () => {
+          {page === 'simulation' && <SimulationPage runId={selectedRunId} run={currentRun} simulation={simulationResult?.runId === selectedRunId ? simulationResult?.result ?? null : null} busy={simulationBusy} onSimulate={async () => {
             if (!selectedRunId) return
             setSimulationBusy(true)
             setSimulationResult(null)
             try {
               const result = await api.simulate(selectedRunId)
-              setSimulationResult(result)
-              setToast(`MuJoCo validation ${result.status ?? 'completed'}.`)
+              setSimulationResult({ runId: selectedRunId, result })
+              setToast(`Physics check ${result.status ?? 'completed'}.`)
             } catch (error) {
-              setToast(error instanceof Error ? error.message : 'MuJoCo validation failed to start.')
+              setToast(error instanceof Error ? error.message : 'The physics check could not start.')
             } finally { setSimulationBusy(false) }
           }} />}
           {page === 'drone' && <DronePage drone={drone} health={health} onUpdate={onDroneUpdate} onToast={setToast} />}
@@ -694,15 +714,15 @@ function SimulationPage({ runId, run, simulation, busy, onSimulate }: { runId: s
     finally { setLiveBusy(false) }
   }
 
-  return <><PageHeader title="Simulation lab" subtitle="Inspect the reconstructed scene and step its saved MuJoCo validation model." actions={<button className="button button-secondary" disabled={!runId || busy} onClick={onSimulate}>{busy ? <span className="spinner small" /> : <ShieldCheck size={15} />}{busy ? 'Running validation' : 'Run validation report'}</button>} />
-    {!runId ? <EmptyState title="No simulation model" detail="Select a run that generated a MuJoCo validation scene." /> : <>
+  return <><PageHeader title="Simulation lab" subtitle="Drop a test ball on the reconstructed scene and step through the physics in MuJoCo." actions={<button className="button button-secondary" disabled={!runId || busy} onClick={onSimulate}>{busy ? <span className="spinner small" /> : <ShieldCheck size={15} />}{busy ? 'Running physics check' : 'Run physics check'}</button>} />
+    {!runId ? <EmptyState title="No simulation model" detail="Select a run that generated a MuJoCo scene." /> : <>
       <div className="simulation-layout">
-        <section className="panel simulation-viewport-card"><div className="simulation-viewer-head"><div><h2>{run?.dataset ?? runId}</h2><span>The mesh comes from the selected reconstruction. The amber probe follows MuJoCo state returned by the backend.</span></div><StatusPill status={playing ? 'running' : live?.status ?? 'pending'} label={playing ? 'running' : live?.status ?? 'not started'} /></div><div className="simulation-viewer-wrap"><Suspense fallback={<div className="viewer-stage"><div className="viewer-message"><span className="spinner" /><strong>Loading simulation viewport</strong></div></div>}><ThreePreview runId={runId} artifacts={run?.available_artifacts ?? []} mode="simulation" resetToken={resetToken} simulationPosition={live?.probe_position} simulationOrientationWxyz={live?.probe_orientation_wxyz} /></Suspense></div><div className="simulation-timeline"><div className="timeline-labels"><span>SIM TIME</span><strong>{formatNumber(live?.simulation_time_s, 3)} s</strong><span>STEP {formatNumber(live?.steps_completed)}</span></div><div className="timeline-track"><span style={{ width: `${Math.min(100, ((live?.simulation_time_s ?? 0) / 5) * 100)}%` }} /></div><small>Live steps are held in backend memory and do not rewrite the saved run report.</small></div></section>
-        <section className="panel simulation-controls"><h2>Playback</h2><div className="playback-buttons"><button className="button button-primary" onClick={() => void start()} disabled={liveBusy || playing}><Play size={14} fill="currentColor" /> Play</button><button className="button button-secondary" onClick={() => void pause()} disabled={liveBusy || !playing}><span className="pause-icon" /> Pause</button><button className="button button-secondary reset-control" onClick={() => void reset()} disabled={liveBusy}><RotateCcw size={14} /> Reset</button></div><div className="physics-control"><div><span>STEPS PER TICK</span><strong>{stepsPerTick}</strong></div><input type="range" min="5" max="100" step="5" value={stepsPerTick} onChange={(event) => setStepsPerTick(Number(event.target.value))} aria-label="MuJoCo steps per tick" /><div className="range-ends"><span>5 · precise</span><span>100 · fast</span></div></div><div className="simulation-readouts"><InfoRow label="Integration timestep" value={`${formatNumber(live?.timestep_s ?? 0.002, 4)} s`} /><InfoRow label="Active contacts" value={formatNumber(live?.contact_count)} /><InfoRow label="Probe contact steps" value={formatNumber(live?.probe_contact_steps ?? run?.probe_contact_steps)} /><InfoRow label="Max contact force" value={live ? `${formatNumber(live.max_probe_contact_force_n, 2)} N` : run?.max_probe_contact_force_n == null ? '—' : `${formatNumber(run.max_probe_contact_force_n, 2)} N`} /><InfoRow label="Finite state" value={live ? (live.state_finite ? 'Yes' : 'No') : 'Not started'} /></div>{liveError && <InlineError text={liveError} />}<div className="live-session-note"><span className="health-light on" /><span>Session is in memory only. Reset restores the initial MuJoCo state.</span></div></section>
+        <section className="panel simulation-viewport-card"><div className="simulation-viewer-head"><div><h2>{run?.dataset ?? runId}</h2><span>The mesh comes from the selected reconstruction. The amber test ball follows MuJoCo state returned by the backend.</span></div><StatusPill status={playing ? 'running' : live?.status ?? 'pending'} label={playing ? 'running' : live?.status ?? 'not started'} /></div><div className="simulation-viewer-wrap"><Suspense fallback={<div className="viewer-stage"><div className="viewer-message"><span className="spinner" /><strong>Loading simulation viewport</strong></div></div>}><ThreePreview runId={runId} artifacts={run?.available_artifacts ?? []} mode="simulation" resetToken={resetToken} simulationPosition={live?.probe_position} simulationOrientationWxyz={live?.probe_orientation_wxyz} /></Suspense></div><div className="simulation-timeline"><div className="timeline-labels"><span>SIM TIME</span><strong>{formatNumber(live?.simulation_time_s, 3)} s</strong><span>STEP {formatNumber(live?.steps_completed)}</span></div><div className="timeline-track"><span style={{ width: `${Math.min(100, ((live?.simulation_time_s ?? 0) / 5) * 100)}%` }} /></div><small>Live steps are held in backend memory and do not rewrite the saved run report.</small></div></section>
+        <section className="panel simulation-controls"><h2>Playback</h2><div className="playback-buttons"><button className="button button-primary" onClick={() => void start()} disabled={liveBusy || playing}><Play size={14} fill="currentColor" /> Play</button><button className="button button-secondary" onClick={() => void pause()} disabled={liveBusy || !playing}><span className="pause-icon" /> Pause</button><button className="button button-secondary reset-control" onClick={() => void reset()} disabled={liveBusy}><RotateCcw size={14} /> Reset</button></div><div className="physics-control"><div><span>STEPS PER TICK</span><strong>{stepsPerTick}</strong></div><input type="range" min="5" max="100" step="5" value={stepsPerTick} onChange={(event) => setStepsPerTick(Number(event.target.value))} aria-label="MuJoCo steps per tick" /><div className="range-ends"><span>5 · precise</span><span>100 · fast</span></div></div><div className="simulation-readouts"><InfoRow label="Integration timestep" value={`${formatNumber(live?.timestep_s ?? 0.002, 4)} s`} /><InfoRow label="Active contacts" value={formatNumber(live?.contact_count)} /><InfoRow label="Steps the test ball touched" value={formatNumber(live?.probe_contact_steps ?? run?.probe_contact_steps)} /><InfoRow label="Peak contact force (model units)" value={formatNumber(live?.max_probe_contact_force_n ?? run?.max_probe_contact_force_n, 2)} /><InfoRow label="Finite state" value={live ? (live.state_finite ? 'Yes' : 'No') : 'Not started'} /></div>{liveError && <InlineError text={liveError} />}<div className="live-session-note"><span className="health-light on" /><span>Session is in memory only. Reset restores the initial MuJoCo state.</span></div></section>
       </div>
-      <div className="sim-hero panel sim-summary-hero"><div className="sim-hero-copy"><h2>{value?.status === 'passed' ? 'Validation passed' : value?.status ? `Validation ${value.status}` : 'No saved validation result'}</h2><p>{busy ? 'A new MuJoCo validation report is being generated.' : 'Run validation report to execute a bounded backend check and save a new, separate report artifact.'}</p><div className="sim-hero-badges"><span><Activity size={14} />{formatNumber(value?.steps_completed ?? run?.simulation_steps)} steps</span><span><Clock3 size={14} />{formatDuration(value?.simulation_time_s)}</span><span><Gauge size={14} />{value?.state_finite === undefined ? 'State not measured' : value.state_finite ? 'Finite state' : 'Non-finite state'}</span></div></div><div className={`sim-glyph ${value?.status === 'passed' ? 'passed' : ''}`}><div className="sim-glyph-ring ring-one" /><div className="sim-glyph-ring ring-two" /><div className="sim-glyph-core"><Activity size={30} /></div></div></div>
-      <div className="metric-grid four"><MetricCard label="Model load" value={formatDuration(value?.model_load_seconds ?? run?.mujoco_load_seconds)} icon={Gauge} detail="MuJoCo load timing" /><MetricCard label="Probe contacts" value={formatNumber(value?.probe_contact_steps ?? run?.probe_contact_steps)} icon={Activity} detail="Recorded contact events" /><MetricCard label="Max contact force" value={(value?.max_probe_contact_force_n ?? run?.max_probe_contact_force_n) == null ? '—' : `${formatNumber(value?.max_probe_contact_force_n ?? run?.max_probe_contact_force_n, 2)} N`} icon={Zap} detail="Probe force peak" /><MetricCard label="Timestep stability" value={value?.state_finite === undefined ? '—' : value.state_finite ? 'Stable' : 'Inspect'} icon={ShieldCheck} detail="Final qpos / qvel finite" /></div>
-      <section className="panel info-panel sim-report-panel"><h2>Simulation report</h2>{value ? <pre className="code-panel">{JSON.stringify(value, null, 2)}</pre> : report.loading ? <LoadingCard title="Loading simulation report" compact /> : <EmptyState title="No simulation report" detail="This run did not save a MuJoCo validation report." compact />}</section>
+      <div className="sim-hero panel sim-summary-hero"><div className="sim-hero-copy"><h2>{value?.status === 'passed' ? 'Physics check passed' : value?.status ? `Physics check ${value.status}` : 'No saved physics check'}</h2><p>{busy ? 'A new physics check is running.' : 'A pass means the simulation ran without invalid numbers. It does not measure how accurate the model is. Each new check saves its own report.'}</p><div className="sim-hero-badges"><span><Activity size={14} />{formatNumber(value?.steps_completed ?? run?.simulation_steps)} steps</span><span><Clock3 size={14} />{formatDuration(value?.simulation_time_s)}</span><span><Gauge size={14} />{value?.state_finite === undefined ? 'State not measured' : value.state_finite ? 'Finite state' : 'Non-finite state'}</span></div></div><div className={`sim-glyph ${value?.status === 'passed' ? 'passed' : ''}`}><div className="sim-glyph-ring ring-one" /><div className="sim-glyph-ring ring-two" /><div className="sim-glyph-core"><Activity size={30} /></div></div></div>
+      <div className="metric-grid four"><MetricCard label="Model load" value={formatDuration(value?.model_load_seconds ?? run?.mujoco_load_seconds)} icon={Gauge} detail="MuJoCo load timing" /><MetricCard label="Test ball contacts" value={formatNumber(value?.probe_contact_steps ?? run?.probe_contact_steps)} icon={Activity} detail="Steps with the ball touching" /><MetricCard label="Peak contact force" value={formatNumber(value?.max_probe_contact_force_n ?? run?.max_probe_contact_force_n, 2)} icon={Zap} detail="Model units, not newtons" /><MetricCard label="Timestep stability" value={value?.state_finite === undefined ? '—' : value.state_finite ? 'Stable' : 'Inspect'} icon={ShieldCheck} detail="Final qpos / qvel finite" /></div>
+      <section className="panel info-panel sim-report-panel"><h2>Simulation report</h2>{value ? <pre className="code-panel">{JSON.stringify(value, null, 2)}</pre> : report.loading ? <LoadingCard title="Loading simulation report" compact /> : <EmptyState title="No simulation report" detail="This run did not save a physics check report." compact />}</section>
     </>}
   </>
 }

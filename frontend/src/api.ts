@@ -115,7 +115,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     } catch {
       // The original status text is enough when the server returned no JSON body.
     }
-    throw new Error(message)
+    throw Object.assign(new Error(message), { status: response.status })
   }
   return await response.json() as T
 }
