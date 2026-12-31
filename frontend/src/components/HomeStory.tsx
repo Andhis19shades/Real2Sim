@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { ArrowDown, Pause, Play, Upload } from 'lucide-react'
 import type { RunSummary } from '../api'
 import { footageUrl } from '../scene/footage'
@@ -11,9 +12,17 @@ const STRIDE = 1.1
 
 const count = (value: number | null | undefined) => (value == null ? null : value.toLocaleString('en-US'))
 
-type Props = { run: RunSummary | null; working: boolean; onUpload: () => void; onOpenModel: () => void }
+type Props = {
+  run: RunSummary | null
+  working: boolean
+  onUpload: () => void
+  onOpenModel: () => void
+  /** The public showcase replaces the opening text and names the model the figures come from. */
+  opening?: ReactNode
+  factSource?: string
+}
 
-export default function HomeStory({ run, working, onUpload, onOpenModel }: Props) {
+export default function HomeStory({ run, working, onUpload, onOpenModel, opening, factSource = 'in your latest run' }: Props) {
   const rootRef = useRef<HTMLElement | null>(null)
   const [progress, setProgress] = useState(0)
   const [ready, setReady] = useState(false)
@@ -100,12 +109,14 @@ export default function HomeStory({ run, working, onUpload, onOpenModel }: Props
       </div>
       <div className="story-chapter" style={{ top: 0 }}>
         <div className="story-copy">
-          <h1>Turn photos into places you can simulate</h1>
-          <p>Upload overlapping photos of an object or a site. Real2Sim rebuilds it in 3D and gets it ready for physics, all on this computer.</p>
-          <div className="story-actions">
-            <button className="button button-primary button-large" onClick={onUpload}><Upload size={17} /> Upload photos</button>
-            {run && <button className="button button-glass button-large" onClick={onOpenModel}>See your latest model <ArrowDown size={17} /></button>}
-          </div>
+          {opening ?? <>
+            <h1>Turn photos into places you can simulate</h1>
+            <p>Upload overlapping photos of an object or a site. Real2Sim rebuilds it in 3D and gets it ready for physics, all on this computer.</p>
+            <div className="story-actions">
+              <button className="button button-primary button-large" onClick={onUpload}><Upload size={17} /> Upload photos</button>
+              {run && <button className="button button-glass button-large" onClick={onOpenModel}>See your latest model <ArrowDown size={17} /></button>}
+            </div>
+          </>}
         </div>
       </div>
       {chapters.map(({ title, body, fact }, index) => (
@@ -113,7 +124,7 @@ export default function HomeStory({ run, working, onUpload, onOpenModel }: Props
           <div className="story-copy">
             <h2>{title}</h2>
             <p>{body}</p>
-            {fact && <p className="story-fact"><strong>{fact}</strong><span>in your latest run</span></p>}
+            {fact && <p className="story-fact"><strong>{fact}</strong><span>{factSource}</span></p>}
           </div>
         </div>
       ))}

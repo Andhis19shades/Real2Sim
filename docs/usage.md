@@ -175,3 +175,12 @@ backend/.venv/bin/python -m pytest
 ```
 
 The tests cover image and archive validation, annotation validation, scale transforms, ground-alignment numerics, collision assets, MJCF resolution and a headless MuJoCo physics step. Run the sample command above for a real image-to-MuJoCo integration check.
+
+## Public showcase
+
+`frontend/showcase.html` is a static version of the website with two finished models and no backend, so any web host can serve it. Uploads and live physics are not in it. The first command copies only the needed files from two finished runs into the ignored `data/showcase` folder, without local file paths. The second builds the page into `frontend/dist-showcase`.
+
+```bash
+backend/.venv/bin/python backend/scripts/export_showcase.py --runs data/outputs --out data/showcase --drone RUN_ID --bananas RUN_ID
+cd frontend && npm run build:showcase
+```

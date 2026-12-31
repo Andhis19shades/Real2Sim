@@ -26,6 +26,7 @@ venv/
 env/
 build/
 dist/
+dist-showcase/
 *.egg-info/
 
 # Node / frontend tooling (if used by the integration UI)
