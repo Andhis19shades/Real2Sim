@@ -77,7 +77,3 @@ __pycache__/
 
 # Local datasets, demos, downloaded tools, and generated run artifacts
 data/
-
-# Stock footage for the home page: its source and licence are not recorded, so it stays local.
-# Without it the page opens on the project's own 3D city.
-frontend/src/assets/scene/dubai-night.mp4

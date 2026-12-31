@@ -18,6 +18,6 @@
 
 ## Website assets
 
-- `capture.jpg`, `points.jpg`, `surface.jpg`, `physics.jpg`, `city.jpg` and `stone.jpg` in `frontend/src/assets/scene/` are renders of the project's own 3D scenes. The committed `hero.jpg` is a copy of `city.jpg`.
+- `capture.jpg`, `points.jpg`, `surface.jpg`, `physics.jpg`, `city.jpg` and `stone.jpg` in `frontend/src/assets/scene/` are renders of the project's own 3D scenes.
 - Geologica font: SIL Open Font License 1.1, see `frontend/src/assets/geologica-LICENSE.txt`.
-- The night footage used on the home page (`dubai-night.mp4`, and a still from it) is not in the repository because its source and licence are not recorded. The site builds and runs without it.
+- `dubai-night.mp4` is a slowed, looped edit of [Time-lapse of Dubai at night](https://www.pexels.com/video/time-lapse-of-dubai-at-night-11284796/) from Pexels, and `hero.jpg` is a frame from it. [Pexels licence](https://www.pexels.com/license/): free to use and modify. Do not sell unaltered copies or offer the clip on other stock platforms. The site also builds and runs without the video.
