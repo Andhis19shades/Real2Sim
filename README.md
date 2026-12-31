@@ -4,7 +4,9 @@
 
 Real2Sim works out where each photo was taken, measures millions of 3D points, builds a textured mesh, and creates collision shapes so objects can land on it in MuJoCo. It runs on a laptop without an NVIDIA GPU, from a website or one command, and records timings, memory use, warnings and failures for every run.
 
-<!-- Demo video: put the link or the embedded video here once it is recorded. -->
+[![Preview of the demo: the banana model turning, its collision shapes, and a test ball dropping onto it](docs/images/demo-preview.gif)](docs/video/real2sim-demo.mp4)
+
+**[Watch the 70-second demo](docs/video/real2sim-demo.mp4)** (no sound): upload, a real 3-minute build sped up, the finished model, and the physics. It is a fresh run, so its figures differ slightly from the table below.
 
 ![Four stages of one run: a photo of bananas on a carpet, the dense point cloud, the textured mesh, and the coloured collision shapes](docs/images/bananas-stages.jpg)
 
@@ -52,8 +54,6 @@ These experiments are separate from the 3D pipeline.
 
 - **Trained from scratch:** a small U-Net (386,497 parameters) on 256 Oxford-IIIT Pet images, tested on 128 others. It reached 0.68 precision and recall and 0.60 mAP at IoU 0.50, and 0.48 mean mask IoU. This is a small learning experiment, not a competitive model. [Full report](docs/results/oxford-pet.json)
 - **Drone images:** the website can detect vehicles and people in one aerial image with an existing YOLOv9-t model. I did not train that model, and its accuracy has not been measured here.
-
-<!-- Drone-image detector results: add them here when that experiment is finished. -->
 
 ## A failure and its fix: the laptop that fell over
 

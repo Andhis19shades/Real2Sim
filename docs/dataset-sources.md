@@ -14,7 +14,8 @@
 - Dataset: [dataset_banana](https://github.com/pierotofy/dataset_banana) by Piero Toffanin, 16 photos.
 - License: MIT. The notice is kept in `docs/images/bananas-LICENSE.txt`.
 - `docs/images/bananas-stages.jpg` shows one of the photos and three views of the model this project built from them. The photos themselves are not in this repository.
-- `docs/images/website-home.jpg` is a screenshot of this project's website. Its background is the Dubai clip listed under Website assets.
+- `docs/video/real2sim-demo.mp4` and `docs/images/demo-preview.gif` show the website building a model from the same 16 photos.
+- `docs/images/website-home.jpg` is a screenshot of this project's website. Its background, also seen in the video, is the Dubai clip listed under Website assets.
 
 ## Separate 2D vision experiment
 
