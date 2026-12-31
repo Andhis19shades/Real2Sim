@@ -8,9 +8,11 @@ import {
   TerminalSquare, TriangleAlert, Upload, Workflow, X, Zap,
 } from 'lucide-react'
 import type { DashboardData, DroneDetail, HealthData, LiveSimulationState, PipelineStage, RunDetails, RunSummary } from './api'
-import { api } from './api'
+import { api, prettyStage } from './api'
 import type { PreviewMode } from './components/ThreePreview'
 import HomeStory from './components/HomeStory'
+import { RealSizePanel, formatLength, useRealScale } from './components/RealSize'
+import type { ModelPoint } from './components/RealSize'
 import VehiclePhotos from './components/VehiclePhotos'
 
 const ThreePreview = lazy(() => import('./components/ThreePreview'))
@@ -97,6 +99,7 @@ function stateClass(status: string | boolean | null | undefined): string {
   if (status === true || status === 'succeeded' || status === 'completed' || status === 'ok' || status === 'passed') return 'success'
   if (status === 'running' || status === 'queued') return 'running'
   if (status === 'failed' || status === false || status === 'error') return 'error'
+  if (status === 'interrupted') return 'interrupted'
   if (status === 'skipped') return 'skipped'
   return 'pending'
 }
@@ -245,7 +248,7 @@ function App() {
         if (!active) return
         failures = 0
         setJobStatus(current.status)
-        if (current.status === 'succeeded' || current.status === 'failed') {
+        if (current.status === 'succeeded' || current.status === 'failed' || current.status === 'interrupted') {
           setActiveJobId(null)
           setToast(current.status === 'succeeded' ? 'Pipeline finished. Results are ready.' : current.error ?? 'Pipeline failed. Open the run log for details.')
           await refresh()
@@ -340,6 +343,18 @@ function App() {
     setToast(`Pipeline queued for ${files.length} input file${files.length === 1 ? '' : 's'}.`)
   }
 
+  const restartRun = async (runId: string) => {
+    try {
+      await api.restartJob(runId)
+      setActiveJobId(runId)
+      setJobStatus('queued')
+      setToast('Run restarted from your uploaded files.')
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'The run could not be restarted.')
+    }
+    await refresh()
+  }
+
   const onDroneUpdate = (detail: DroneDetail) => {
     setDrone(detail)
     setToast(`${detail.manifest.predictions?.count ?? detail.predictions?.detections.length ?? 0} detections saved in ${detail.run_id}.`)
@@ -425,7 +440,7 @@ function App() {
             } finally { setSimulationBusy(false) }
           }} />}
           {page === 'drone' && <DronePage drone={drone} health={health} onUpdate={onDroneUpdate} onToast={setToast} />}
-          {page === 'runs' && <RunsPage dashboard={dashboard} runDetails={runDetails} selectedRunId={selectedRunId} loading={loading || Boolean(selectedRunId && runDetails?.run.run_id !== selectedRunId && !runError)} waiting={Boolean(selectedRunId) && waitingRunId === selectedRunId} error={runError} onSelect={setSelectedRunId} onOpenModel={openModel} onNew={() => openCreate('run')} />}
+          {page === 'runs' && <RunsPage dashboard={dashboard} runDetails={runDetails} selectedRunId={selectedRunId} loading={loading || Boolean(selectedRunId && runDetails?.run.run_id !== selectedRunId && !runError)} waiting={Boolean(selectedRunId) && waitingRunId === selectedRunId} error={runError} onSelect={setSelectedRunId} onOpenModel={openModel} onNew={() => openCreate('run')} onRestart={restartRun} working={Boolean(activeJobId)} />}
           {page === 'logs' && <LogsPage run={currentRun} logs={logRecords} onRefresh={() => selectedRunId && api.logs(selectedRunId).then((result) => setLogRecords(result.logs))} />}
           {page === 'settings' && <SettingsPage health={health} healthError={healthError} />}
         </main>
@@ -459,6 +474,17 @@ function OverviewPage(props: OverviewProps) {
   const { dashboard, health, latest, run, artifacts, onOpenModel, loading, working, onNew, onNavigate, onSelectRun, previewMode, setPreviewMode, previewReset, onResetPreview } = props
   const stats = dashboard?.statistics
   const runs = dashboard?.recent_runs ?? []
+  const { realScale, setRealScale } = useRealScale(run?.mesh_vertices ? run.run_id : null)
+  const [measuring, setMeasuring] = useState(false)
+  const [marks, setMarks] = useState<ModelPoint[]>([])
+  const stopMeasuring = useCallback(() => { setMeasuring(false); setMarks([]) }, [])
+  useEffect(() => stopMeasuring(), [run?.run_id, stopMeasuring])
+  const showMode = (mode: PreviewMode) => { stopMeasuring(); setPreviewMode(mode) }
+  const addMark = (point: ModelPoint) => setMarks((current) => {
+    if (current.length < 2) return [...current, point]
+    const [first, second] = current.map((mark) => Math.hypot(...mark.map((value, axis) => value - point[axis])))
+    return first < second ? [point, current[1]] : [current[0], point]
+  })
   const facts: Array<[string, string]> = [
     ['Photos placed', formatNumber(run?.registered_images)],
     ['Points', formatNumber(run?.dense_point_count ?? run?.sparse_point_count)],
@@ -470,19 +496,20 @@ function OverviewPage(props: OverviewProps) {
       <HomeStory run={latest} working={working} onUpload={onNew} onOpenModel={() => { if (latest) onOpenModel(latest.run_id) }} />
       <div className="home-body">
         <section className="latest-model" id="model-viewer">
-          <div className="section-heading"><div><h2>{!run || run.run_id === latest?.run_id ? 'Your latest model' : 'Your model'}</h2><p>{run ? `${run.dataset}, finished ${formatTime(run.finished_at_epoch_s ?? run.started_at_epoch_s)}` : loading ? 'Reading your runs.' : 'Upload photos and the finished model appears here.'}</p></div>
+          <div className="section-heading"><div><h2>{!run || run.run_id === latest?.run_id ? 'Your latest model' : 'Your model'}</h2><p>{run ? `${run.dataset}, ${run.status === 'succeeded' ? 'finished' : 'started'} ${formatTime(run.finished_at_epoch_s ?? run.started_at_epoch_s)}` : loading ? 'Reading your runs.' : 'Upload photos and the finished model appears here.'}</p></div>
             {run && <div className="heading-actions">{latest && run.run_id !== latest.run_id && <button className="button button-quiet" onClick={() => onOpenModel(latest.run_id)}>Show latest</button>}<button className="button button-secondary" onClick={() => { onSelectRun(run.run_id); onNavigate('runs') }}>Files and report <ArrowRight size={15} /></button></div>}</div>
-          <div className="model-frame">
-            <Suspense fallback={<div className="viewer-stage viewer-loading"><div className="viewer-message"><span className="spinner" /><strong>Loading the 3D viewer</strong></div></div>}><ThreePreview runId={run?.run_id ?? null} artifacts={artifacts} mode={previewMode} resetToken={previewReset} /></Suspense>
+          <div className="model-area"><div className="model-frame">
+            <Suspense fallback={<div className="viewer-stage viewer-loading"><div className="viewer-message"><span className="spinner" /><strong>Loading the 3D viewer</strong></div></div>}><ThreePreview runId={run?.run_id ?? null} artifacts={artifacts} mode={previewMode} resetToken={previewReset} onPickPoint={measuring ? addMark : undefined} marks={marks} /></Suspense>
             <div className="viewer-toolbar">
               <div className="viewer-tabs" role="tablist" aria-label="What to show">
                 {([
                   ['mesh', 'Mesh'], ['pointcloud', 'Points'], ['dense', 'Dense points'], ['collision', 'Collision'], ['cameras', 'Cameras'],
-                ] as Array<[PreviewMode, string]>).map(([mode, label]) => <button key={mode} role="tab" aria-selected={previewMode === mode} className={previewMode === mode ? 'selected' : ''} onClick={() => setPreviewMode(mode)}>{label}</button>)}
+                ] as Array<[PreviewMode, string]>).map(([mode, label]) => <button key={mode} role="tab" aria-selected={previewMode === mode} className={previewMode === mode ? 'selected' : ''} onClick={() => showMode(mode)}>{label}</button>)}
               </div>
               <button className="icon-button reset-view" aria-label="Reset 3D view" title="Reset view" onClick={onResetPreview}><RotateCcw size={16} /></button>
             </div>
           </div>
+          {run && realScale !== undefined && <RealSizePanel key={run.run_id} runId={run.run_id} realScale={realScale} measuring={measuring} points={marks} onStart={() => { setPreviewMode('mesh'); setMarks([]); setMeasuring(true) }} onClear={() => setMarks([])} onClose={stopMeasuring} onSaved={(value) => { setRealScale(value); stopMeasuring() }} />}</div>
           {run && <dl className="model-facts">{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
         </section>
 
@@ -659,7 +686,9 @@ function GeometryPage({ runId, run, artifacts }: { runId: string | null; run: Ru
 
 function SimulationPage({ runId, run, simulation, busy, onSimulate }: { runId: string | null; run: RunSummary | null; simulation: Record<string, any> | null; busy: boolean; onSimulate: () => void }) {
   const report = useArtifactJson<Record<string, any>>(runId, run?.available_artifacts ?? [], 'reports/simulation_report.json')
-  const value = simulation ?? report.value
+  const { realScale } = useRealScale(runId)
+  const value = simulation ?? realScale?.simulation ?? report.value
+  const inNewtons = Boolean(value?.calibrated)
   const [live, setLive] = useState<LiveSimulationState | null>(null)
   const [playing, setPlaying] = useState(false)
   const [liveBusy, setLiveBusy] = useState(false)
@@ -737,11 +766,11 @@ function SimulationPage({ runId, run, simulation, busy, onSimulate }: { runId: s
   return <><PageHeader title="Simulation lab" subtitle="Drop a test ball on the reconstructed scene and step through the physics in MuJoCo." actions={<button className="button button-secondary" disabled={!runId || busy} onClick={onSimulate}>{busy ? <span className="spinner small" /> : <ShieldCheck size={15} />}{busy ? 'Running physics check' : 'Run physics check'}</button>} />
     {!runId ? <EmptyState title="No simulation model" detail="Select a run that generated a MuJoCo scene." /> : <>
       <div className="simulation-layout">
-        <section className="panel simulation-viewport-card"><div className="simulation-viewer-head"><div><h2>{run?.dataset ?? runId}</h2><span>The mesh comes from the selected reconstruction. The amber test ball follows MuJoCo state returned by the backend.</span></div><StatusPill status={playing ? 'running' : live?.status ?? 'pending'} label={playing ? 'running' : live?.status ?? 'not started'} /></div><div className="simulation-viewer-wrap"><Suspense fallback={<div className="viewer-stage"><div className="viewer-message"><span className="spinner" /><strong>Loading simulation viewport</strong></div></div>}><ThreePreview runId={runId} artifacts={run?.available_artifacts ?? []} mode="simulation" resetToken={resetToken} simulationPosition={live?.probe_position} simulationOrientationWxyz={live?.probe_orientation_wxyz} /></Suspense></div><div className="simulation-timeline"><div className="timeline-labels"><span>SIM TIME</span><strong>{formatNumber(live?.simulation_time_s, 3)} s</strong><span>STEP {formatNumber(live?.steps_completed)}</span></div><div className="timeline-track"><span style={{ width: `${Math.min(100, ((live?.simulation_time_s ?? 0) / 5) * 100)}%` }} /></div><small>Live steps are held in backend memory and do not rewrite the saved run report.</small></div></section>
-        <section className="panel simulation-controls"><h2>Playback</h2><div className="playback-buttons"><button className="button button-primary" onClick={() => void start()} disabled={liveBusy || playing}><Play size={14} fill="currentColor" /> Play</button><button className="button button-secondary" onClick={() => void pause()} disabled={liveBusy || !playing}><span className="pause-icon" /> Pause</button><button className="button button-secondary reset-control" onClick={() => void reset()} disabled={liveBusy}><RotateCcw size={14} /> Reset</button></div><div className="physics-control"><div><span>STEPS PER TICK</span><strong>{stepsPerTick}</strong></div><input type="range" min="5" max="100" step="5" value={stepsPerTick} onChange={(event) => setStepsPerTick(Number(event.target.value))} aria-label="MuJoCo steps per tick" /><div className="range-ends"><span>5 · precise</span><span>100 · fast</span></div></div><div className="simulation-readouts"><InfoRow label="Integration timestep" value={`${formatNumber(live?.timestep_s ?? 0.002, 4)} s`} /><InfoRow label="Active contacts" value={formatNumber(live?.contact_count)} /><InfoRow label="Steps the test ball touched" value={formatNumber(live?.probe_contact_steps ?? run?.probe_contact_steps)} /><InfoRow label="Peak contact force (model units)" value={formatNumber(live?.max_probe_contact_force_n ?? run?.max_probe_contact_force_n, 2)} /><InfoRow label="Finite state" value={live ? (live.state_finite ? 'Yes' : 'No') : 'Not started'} /></div>{liveError && <InlineError text={liveError} />}<div className="live-session-note"><span className="health-light on" /><span>Session is in memory only. Reset restores the initial MuJoCo state.</span></div></section>
+        <section className="panel simulation-viewport-card"><div className="simulation-viewer-head"><div><h2>{run?.dataset ?? runId}</h2><span>The mesh comes from the selected reconstruction. The amber test ball follows MuJoCo state returned by the backend.</span></div><StatusPill status={playing ? 'running' : live?.status ?? 'pending'} label={playing ? 'running' : live?.status ?? 'not started'} /></div><div className="simulation-viewer-wrap"><Suspense fallback={<div className="viewer-stage"><div className="viewer-message"><span className="spinner" /><strong>Loading simulation viewport</strong></div></div>}><ThreePreview runId={runId} artifacts={run?.available_artifacts ?? []} mode="simulation" resetToken={resetToken} simulationPosition={live?.probe_position} simulationOrientationWxyz={live?.probe_orientation_wxyz} simulationMetresPerUnit={live?.metres_per_unit} simulationStartHeight={live?.probe_start_height} simulationPlaying={playing} /></Suspense></div><div className="simulation-timeline"><div className="timeline-labels"><span>SIM TIME</span><strong>{formatNumber(live?.simulation_time_s, 3)} s</strong><span>STEP {formatNumber(live?.steps_completed)}</span></div><div className="timeline-track"><span style={{ width: `${Math.min(100, ((live?.simulation_time_s ?? 0) / 5) * 100)}%` }} /></div><small>Live steps are held in backend memory and do not rewrite the saved run report.</small></div></section>
+        <section className="panel simulation-controls"><h2>Playback</h2><div className="playback-buttons"><button className="button button-primary" onClick={() => void start()} disabled={liveBusy || playing}><Play size={14} fill="currentColor" /> Play</button><button className="button button-secondary" onClick={() => void pause()} disabled={liveBusy || !playing}><span className="pause-icon" /> Pause</button><button className="button button-secondary reset-control" onClick={() => void reset()} disabled={liveBusy}><RotateCcw size={14} /> Reset</button></div><div className="physics-control"><div><span>STEPS PER TICK</span><strong>{stepsPerTick}</strong></div><input type="range" min="5" max="100" step="5" value={stepsPerTick} onChange={(event) => setStepsPerTick(Number(event.target.value))} aria-label="MuJoCo steps per tick" /><div className="range-ends"><span>5 · precise</span><span>100 · fast</span></div></div><div className="simulation-readouts"><InfoRow label="Integration timestep" value={`${formatNumber(live?.timestep_s ?? 0.002, 4)} s`} /><InfoRow label="Active contacts" value={formatNumber(live?.contact_count)} /><InfoRow label="Steps the test ball touched" value={formatNumber(live?.probe_contact_steps ?? run?.probe_contact_steps)} />{live?.calibrated && live.metres_per_unit && realScale && <InfoRow label="Model width" value={formatLength(realScale.size_m[0])} />}<InfoRow label={`Peak contact force (${live?.calibrated ? 'newtons' : 'model units'})`} value={formatNumber(live?.max_probe_contact_force_n ?? run?.max_probe_contact_force_n, 2)} /><InfoRow label="Finite state" value={live ? (live.state_finite ? 'Yes' : 'No') : 'Not started'} /></div>{liveError && <InlineError text={liveError} />}<div className="live-session-note"><span className="health-light on" /><span>Session is in memory only. Reset restores the initial MuJoCo state.</span></div></section>
       </div>
       <div className="sim-hero panel sim-summary-hero"><div className="sim-hero-copy"><h2>{value?.status === 'passed' ? 'Physics check passed' : value?.status ? `Physics check ${value.status}` : 'No saved physics check'}</h2><p>{busy ? 'A new physics check is running.' : 'A pass means the simulation ran without invalid numbers. It does not measure how accurate the model is. Each new check saves its own report.'}</p><div className="sim-hero-badges"><span><Activity size={14} />{formatNumber(value?.steps_completed ?? run?.simulation_steps)} steps</span><span><Clock3 size={14} />{formatDuration(value?.simulation_time_s)}</span><span><Gauge size={14} />{value?.state_finite === undefined ? 'State not measured' : value.state_finite ? 'Finite state' : 'Non-finite state'}</span></div></div><div className={`sim-glyph ${value?.status === 'passed' ? 'passed' : ''}`}><div className="sim-glyph-ring ring-one" /><div className="sim-glyph-ring ring-two" /><div className="sim-glyph-core"><Activity size={30} /></div></div></div>
-      <div className="metric-grid four"><MetricCard label="Model load" value={formatDuration(value?.model_load_seconds ?? run?.mujoco_load_seconds)} icon={Gauge} detail="MuJoCo load timing" /><MetricCard label="Test ball contacts" value={formatNumber(value?.probe_contact_steps ?? run?.probe_contact_steps)} icon={Activity} detail="Steps with the ball touching" /><MetricCard label="Peak contact force" value={formatNumber(value?.max_probe_contact_force_n ?? run?.max_probe_contact_force_n, 2)} icon={Zap} detail="Model units, not newtons" /><MetricCard label="Timestep stability" value={value?.state_finite === undefined ? '—' : value.state_finite ? 'Stable' : 'Inspect'} icon={ShieldCheck} detail="Final qpos / qvel finite" /></div>
+      <div className="metric-grid four"><MetricCard label="Model load" value={formatDuration(value?.model_load_seconds ?? run?.mujoco_load_seconds)} icon={Gauge} detail="MuJoCo load timing" /><MetricCard label="Test ball contacts" value={formatNumber(value?.probe_contact_steps ?? run?.probe_contact_steps)} icon={Activity} detail="Steps with the ball touching" /><MetricCard label="Peak contact force" value={formatNumber(value?.max_probe_contact_force_n ?? run?.max_probe_contact_force_n, 2)} icon={Zap} detail={inNewtons ? 'Newtons, from a 250 g ball' : 'Model units, not newtons'} /><MetricCard label="Timestep stability" value={value?.state_finite === undefined ? '—' : value.state_finite ? 'Stable' : 'Inspect'} icon={ShieldCheck} detail="Final qpos / qvel finite" /></div>
       <section className="panel info-panel sim-report-panel"><h2>Simulation report</h2>{value ? <pre className="code-panel">{JSON.stringify(value, null, 2)}</pre> : report.loading ? <LoadingCard title="Loading simulation report" compact /> : <EmptyState title="No simulation report" detail="This run did not save a physics check report." compact />}</section>
     </>}
   </>
@@ -778,14 +807,16 @@ function ImageViewer({ title, src }: { title: string; src: string }) {
   return <section className="panel image-viewer-card"><div className="image-viewer-heading"><div><h2>{title}</h2></div><a className="icon-button image-download" href={src} download aria-label={`Download ${title}`}><Download size={15} /></a></div><div className="image-viewer">{failed ? <EmptyState title="Image could not load" detail="The backend artifact endpoint did not return an image." compact /> : <img src={src} alt={title} onError={() => setFailed(true)} />}</div></section>
 }
 
-function RunsPage({ dashboard, runDetails, selectedRunId, loading, waiting, error, onSelect, onOpenModel, onNew }: { dashboard: DashboardData | null; runDetails: RunDetails | null; selectedRunId: string | null; loading: boolean; waiting: boolean; error: string | null; onSelect: (id: string) => void; onOpenModel: (id: string) => void; onNew: () => void }) {
+function RunsPage({ dashboard, runDetails, selectedRunId, loading, waiting, error, onSelect, onOpenModel, onNew, onRestart, working }: { dashboard: DashboardData | null; runDetails: RunDetails | null; selectedRunId: string | null; loading: boolean; waiting: boolean; error: string | null; onSelect: (id: string) => void; onOpenModel: (id: string) => void; onNew: () => void; onRestart: (id: string) => Promise<void>; working: boolean }) {
+  const [restarting, setRestarting] = useState(false)
   const [filter, setFilter] = useState('')
   const runs = (dashboard?.recent_runs ?? []).filter((run) => `${run.dataset} ${run.run_id} ${run.status}`.toLowerCase().includes(filter.toLowerCase()))
   const artifacts = runDetails?.manifest?.artifacts ? Object.keys(runDetails.manifest.artifacts) as string[] : []
   const failure = runDetails?.manifest?.errors?.[0] as { stage?: string; message?: string } | undefined
+  const interruptedStage = runDetails?.manifest?.interrupted_stage as string | undefined
   return <><PageHeader title="Runs & reports" subtitle="Manifest-backed history, metrics, logs and downloadable artifacts." actions={<button className="button button-primary" onClick={onNew}><Play size={15} /> New pipeline run</button>} />
     <div className="runs-layout"><section className="panel run-list-panel"><div className="run-list-head"><h2>History</h2><span className="panel-meta">{formatNumber(dashboard?.statistics.tracked_runs)} records</span></div><label className="run-search"><Search size={15} /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Search dataset or run ID" /><span>⌘ K</span></label>{loading && !dashboard ? <LoadingCard title="Reading local manifests" compact /> : runs.length ? <div className="run-list">{runs.map((run) => <button key={run.run_id} className={`run-list-item ${run.run_id === selectedRunId ? 'active' : ''}`} onClick={() => onSelect(run.run_id)}><span className={`run-status-mark ${stateClass(run.status)}`}><Layers3 size={15} /></span><span className="run-list-content"><strong>{run.dataset}</strong><span>{run.run_id}</span><small>{formatTime(run.finished_at_epoch_s ?? run.started_at_epoch_s)}</small></span><span className="run-list-aside"><StatusPill status={run.status} label={run.status} /><ChevronRight size={14} /></span></button>)}</div> : <EmptyState title="No matching runs" detail="Try another search term or start a pipeline." compact />}</section>
-      <section className="panel run-detail-panel">{error && <InlineError text={error} />}{waiting && !runDetails ? <LoadingCard title="Waiting to start" /> : runDetails ? <><div className="run-detail-heading"><div><h2>{runDetails.run.dataset}</h2><p>{runDetails.run.run_id} · {formatTime(runDetails.run.finished_at_epoch_s ?? runDetails.run.started_at_epoch_s)}</p></div><div className="heading-actions"><StatusPill status={runDetails.run.status} label={runDetails.run.status} />{Boolean(runDetails.run.mesh_vertices) && <button className="button button-secondary button-small" onClick={() => onOpenModel(runDetails.run.run_id)}>Open in 3D</button>}</div></div>{runDetails.run.status === 'failed' && <div className="inline-error run-failure"><AlertCircle size={16} /><span><strong>Pipeline stopped{failure?.stage ? ` during ${failure.stage.replaceAll('_', ' ')}` : ''}.</strong> {failure?.message ?? 'Open the run logs and manifest for the recorded failure reason.'}</span></div>}<div className="run-metric-row"><MiniMetric label="Runtime" value={formatDuration(runDetails.run.duration_s)} /><MiniMetric label="Images" value={formatNumber(runDetails.run.registered_images)} /><MiniMetric label="Mesh vertices" value={formatNumber(runDetails.run.mesh_vertices)} /><MiniMetric label="Warnings" value={formatNumber(runDetails.run.warnings)} /></div><div className="run-detail-subhead"><strong>Artifacts</strong><span>{artifacts.length} files</span></div><div className="artifact-grid">{artifacts.slice(0, 36).map((path) => <ArtifactButton key={path} runId={runDetails.run.run_id} path={path} artifacts={artifacts} />)}</div><details className="manifest-details"><summary><FileJson2 size={14} /> Full manifest <ChevronDown size={14} /></summary><pre className="code-panel">{JSON.stringify(runDetails.manifest, null, 2)}</pre></details></> : loading ? <LoadingCard title="Loading run details" /> : <EmptyState title="Select a run" detail="Choose a recorded pipeline run to view its manifest and artifacts." />}</section>
+      <section className="panel run-detail-panel">{error && <InlineError text={error} />}{waiting && !runDetails ? <LoadingCard title="Waiting to start" /> : runDetails ? <><div className="run-detail-heading"><div><h2>{runDetails.run.dataset}</h2><p>{runDetails.run.run_id} · {formatTime(runDetails.run.finished_at_epoch_s ?? runDetails.run.started_at_epoch_s)}</p></div><div className="heading-actions"><StatusPill status={runDetails.run.status} label={runDetails.run.status} />{Boolean(runDetails.run.mesh_vertices) && <button className="button button-secondary button-small" onClick={() => onOpenModel(runDetails.run.run_id)}>Open in 3D</button>}</div></div>{runDetails.run.status === 'failed' && <div className="inline-error run-failure"><AlertCircle size={16} /><span><strong>Pipeline stopped{failure?.stage ? ` during ${failure.stage.replaceAll('_', ' ')}` : ''}.</strong> {failure?.message ?? 'Open the run logs and manifest for the recorded failure reason.'}</span></div>}{runDetails.run.status === 'interrupted' && <div className="inline-error run-interrupted"><AlertCircle size={16} /><span><strong>Interrupted{interruptedStage && interruptedStage !== 'queued' ? ` during ${prettyStage(interruptedStage)}` : ' before it started'}.</strong> The backend stopped before this run finished. Your uploaded files are still here, and a restart begins again from the first step.</span><button className="button button-primary button-small" disabled={working || restarting} title={working ? 'Wait for the current run to finish' : undefined} onClick={() => { setRestarting(true); void onRestart(runDetails.run.run_id).finally(() => setRestarting(false)) }}><RotateCcw size={14} /> {restarting ? 'Restarting' : 'Restart run'}</button></div>}<div className="run-metric-row"><MiniMetric label="Runtime" value={formatDuration(runDetails.run.duration_s)} /><MiniMetric label="Images" value={formatNumber(runDetails.run.registered_images)} /><MiniMetric label="Mesh vertices" value={formatNumber(runDetails.run.mesh_vertices)} /><MiniMetric label="Warnings" value={formatNumber(runDetails.run.warnings)} /></div><div className="run-detail-subhead"><strong>Artifacts</strong><span>{artifacts.length} files</span></div><div className="artifact-grid">{artifacts.slice(0, 36).map((path) => <ArtifactButton key={path} runId={runDetails.run.run_id} path={path} artifacts={artifacts} />)}</div><details className="manifest-details"><summary><FileJson2 size={14} /> Full manifest <ChevronDown size={14} /></summary><pre className="code-panel">{JSON.stringify(runDetails.manifest, null, 2)}</pre></details></> : loading ? <LoadingCard title="Loading run details" /> : <EmptyState title="Select a run" detail="Choose a recorded pipeline run to view its manifest and artifacts." />}</section>
     </div>
   </>
 }
@@ -860,6 +891,7 @@ function CreateRunModal({ mode, busy, onClose, onSubmit, onToast }: { mode: 'new
   }
   return <div className="modal-scrim" role="presentation" onClick={(event) => event.target === event.currentTarget && !submitting && onClose()}><section className="create-modal panel" role="dialog" aria-modal="true" aria-labelledby="create-modal-title"><div className="modal-heading"><div><h2 id="create-modal-title">{mode === 'new' ? 'Upload photos' : 'Start a new run'}</h2><p>Walk around the subject and overlap each photo with the last. More angles give a more complete model.</p></div><button className="icon-button" aria-label="Close dialog" disabled={submitting} onClick={onClose}><X size={17} /></button></div>
     <label className={`dropzone ${dragging ? 'dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); setDragging(true) }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); setFiles((current) => [...current, ...Array.from(event.dataTransfer.files)]) }}><input type="file" accept=".jpg,.jpeg,.png,.tif,.tiff,.mp4,.mov,.zip" multiple onChange={(event) => setFiles(Array.from(event.target.files ?? []))} /><span className="upload-orbit"><Upload size={20} /></span><strong>Drop photos, a video or a ZIP here</strong><span>or browse for JPG, PNG, TIFF, MP4, MOV or ZIP</span><small>Photos need at least 3 overlapping shots.</small></label>
+    <p className="create-hint">Want real dimensions? Measure one long, straight edge now, such as your laptop's width. When the model is ready, choose <strong>Set real size</strong> below it.</p>
     {files.length > 0 && <div className="selected-files">{files.map((file) => <div key={`${file.name}-${file.size}`}><FileText size={14} /><span>{file.name}</span><small>{formatNumber(file.size / 1024, 0)} KB</small><button aria-label={`Remove ${file.name}`} onClick={() => setFiles((current) => current.filter((item) => item !== file))}><X size={14} /></button></div>)}</div>}
     {error && <InlineError text={error} />}
     <div className="modal-footer"><span><ShieldCheck size={14} /> Processed on this computer</span><div><button className="button button-secondary" disabled={submitting} onClick={onClose}>Cancel</button><button className="button button-primary" disabled={busy || submitting} onClick={() => void submit()}>{submitting ? <span className="spinner small" /> : <Play size={14} fill="currentColor" />}{submitting ? 'Submitting' : 'Upload and run'}</button></div></div>

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowDown, Pause, Play, Upload } from 'lucide-react'
 import type { RunSummary } from '../api'
@@ -24,19 +24,27 @@ type Props = {
 
 export default function HomeStory({ run, working, onUpload, onOpenModel, opening, factSource = 'in your latest run' }: Props) {
   const rootRef = useRef<HTMLElement | null>(null)
-  const [progress, setProgress] = useState(0)
+  // Scrolling moves the scene and the bars directly. React only renders again when the chapter changes.
+  const progressRef = useRef(0)
+  const sceneRef = useRef<((progress: number) => void) | null>(null)
+  const barRefs = useRef<Array<HTMLElement | null>>([])
+  const [active, setActive] = useState(0)
   const [ready, setReady] = useState(false)
   const [available, setAvailable] = useState(true)
   const [paused, setPaused] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let queued = 0
     const measure = () => {
       queued = 0
       const root = rootRef.current
       if (!root) return
       const travelled = -root.getBoundingClientRect().top / (window.innerHeight * STRIDE)
-      setProgress(Math.min(CHAPTERS.length - 1, Math.max(0, travelled)))
+      const progress = Math.min(CHAPTERS.length - 1, Math.max(0, travelled))
+      barRefs.current.forEach((bar, index) => { if (bar) bar.style.transform = `scaleX(${Math.min(1, Math.max(0, progress - index + 1))})` })
+      if (progress !== progressRef.current) sceneRef.current?.(progress)
+      progressRef.current = progress
+      setActive(Math.round(progress))
     }
     const onScroll = () => { if (!queued) queued = requestAnimationFrame(measure) }
     measure()
@@ -81,21 +89,20 @@ export default function HomeStory({ run, working, onUpload, onOpenModel, opening
       fact: run?.simulation_passed ? `Ran ${count(run.simulation_steps)} physics steps` : null,
     },
   ]
-  const active = Math.round(progress)
   const still = paused || working
 
   return (
     <section className="story" ref={rootRef} style={{ height: `${(1 + (CHAPTERS.length - 1) * STRIDE) * 100}vh` }} aria-label="How Real2Sim works">
       <div className={`story-stage ${ready ? 'is-ready' : ''}`}>
         {available && <Suspense fallback={null}>
-          <SceneCanvas progress={progress} paused={still} onReady={() => setReady(true)} onUnavailable={() => { setAvailable(false); setReady(false) }} />
+          <SceneCanvas progressRef={progressRef} sceneRef={sceneRef} paused={still} onReady={() => setReady(true)} onUnavailable={() => { setAvailable(false); setReady(false) }} />
         </Suspense>}
         <div className="story-shade" />
         <div className="story-bar">
           <div className="story-steps" role="group" aria-label="Jump to a stage">
             {CHAPTERS.map((label, index) => (
               <button key={label} aria-current={active === index ? 'step' : undefined} onClick={() => goTo(index)}>
-                <span>{label}</span><i><b style={{ transform: `scaleX(${Math.min(1, Math.max(0, progress - index + 1))})` }} /></i>
+                <span>{label}</span><i><b ref={(bar) => { barRefs.current[index] = bar }} /></i>
               </button>
             ))}
           </div>

@@ -78,7 +78,7 @@ The code is in [`geometry.py`](backend/real2sim/geometry.py). More failure notes
 
 ## Known limits
 
-- Models have no real-world size unless a known distance and its two end points are supplied.
+- Models have no real-world size until you give one measured distance and mark its two ends on the model (**Set real size** on the website).
 - Shiny, transparent and plain surfaces leave holes. Areas no photo saw stay open.
 - Collision shapes are approximate, and a passed physics check means the simulation was stable, not realistic.
 - It has been developed and run only on an Apple Silicon Mac.
@@ -107,7 +107,7 @@ backend/.venv/bin/python -m backend.cli serve
 cd frontend && npm ci && npm run dev
 ```
 
-Run the 54 automated tests:
+Run the 69 automated tests:
 
 ```bash
 backend/.venv/bin/python -m pip install -r backend/requirements-vision.txt 'pytest==9.0.2' 'httpx==0.28.1'

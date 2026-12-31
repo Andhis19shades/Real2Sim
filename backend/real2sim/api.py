@@ -8,6 +8,7 @@ import shutil
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -15,15 +16,25 @@ from typing import Any
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 import numpy as np
+from pydantic import BaseModel
 
 from .blender_process import locate_blender
 from .config import PipelineConfig, resolve_run_root
-from .jobs import OUTPUTS_ROOT, create_job, get_job, run_job, set_source, simulate_job, submit_job
+from .jobs import OUTPUTS_ROOT, create_job, get_job, run_job, set_source, simulate_job, start_worker, stop_worker, submit_job
 from .common import make_logger, software_versions
 from .mujoco_stage import simulate_validation
+from .real_scale import build_real_scale, install_real_scale, read_real_scale, remove_real_scale, simulation_scene, steps_to_land
 from .reconstruction import _openmvs_executables
 
-app = FastAPI(title="Real2Sim local backend", version="1.0.0", description="Image/video to MuJoCo reconstruction pipeline")
+
+@asynccontextmanager
+async def _lifespan(_: FastAPI):
+    await asyncio.to_thread(start_worker)
+    yield
+    stop_worker()
+
+
+app = FastAPI(title="Real2Sim local backend", version="1.0.0", lifespan=_lifespan, description="Image/video to MuJoCo reconstruction pipeline")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DRONE_ROOT = REPO_ROOT / "data" / "experiments" / "drone_inference"
 DEFAULT_CONFIG_PATH = REPO_ROOT / "backend" / "configs" / "default.json"
@@ -120,7 +131,7 @@ def _get_live_simulation(run_id: str, root: Path) -> dict[str, Any]:
     session = _SIMULATION_SESSIONS.get(run_id)
     if session is not None:
         return session
-    model_path = root / "mujoco" / "validation_scene.xml"
+    model_path, metres_per_unit, calibrated = simulation_scene(root, _manifest(root))
     if not model_path.is_file():
         raise HTTPException(409, "This run has no MuJoCo validation scene")
     try:
@@ -142,6 +153,8 @@ def _get_live_simulation(run_id: str, root: Path) -> dict[str, Any]:
         "probe_contact_steps": 0,
         "max_probe_contact_force_n": 0.0,
         "status": "ready",
+        "metres_per_unit": metres_per_unit,
+        "calibrated": calibrated,
     }
     _SIMULATION_SESSIONS[run_id] = session
     return session
@@ -160,6 +173,10 @@ def _live_simulation_snapshot(run_id: str, session: dict[str, Any]) -> dict[str,
         "contact_count": int(data.ncon),
         "probe_contact_steps": session["probe_contact_steps"],
         "max_probe_contact_force_n": session["max_probe_contact_force_n"],
+        # Lengths and forces are metres and newtons only when calibrated is true.
+        "calibrated": session["calibrated"],
+        "metres_per_unit": session["metres_per_unit"],
+        "probe_start_height": float(session["model"].qpos0[2]) if session["model"].nq >= 3 else None,
         "qpos": data.qpos.tolist(),
         "qvel": data.qvel.tolist(),
         "probe_position": data.qpos[:3].tolist() if data.qpos.size >= 3 else None,
@@ -270,7 +287,45 @@ def default_config() -> dict[str, Any]:
 def run_details(run_id: str) -> dict[str, Any]:
     root = _run_root(run_id)
     manifest = _manifest(root)
-    return {"run": _run_summary(root, manifest), "manifest": manifest}
+    return {"run": _run_summary(root, manifest), "manifest": manifest, "real_scale": read_real_scale(root)}
+
+
+class RealScaleRequest(BaseModel):
+    points: list[list[float]]
+    distance_m: float
+
+
+def _measurable_run(run_id: str) -> Path:
+    root = _run_root(run_id)
+    job = get_job(run_id)
+    if _manifest(root).get("status") != "succeeded" or (job and job["status"] in {"queued", "running"}):
+        raise HTTPException(409, "Wait for this run to finish before setting its real size")
+    return root
+
+
+@app.put("/api/runs/{run_id}/real-scale")
+def set_real_scale(run_id: str, request: RealScaleRequest) -> dict[str, Any]:
+    root = _measurable_run(run_id)
+    logger = make_logger(root / "logs" / "dashboard-simulation.jsonl", name="real2sim-dashboard")
+    try:
+        staging = build_real_scale(root, request.points, request.distance_m, logger)
+    except FileNotFoundError as error:
+        raise HTTPException(409, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    with _SIMULATION_LOCK:
+        result = install_real_scale(root, staging)
+        _SIMULATION_SESSIONS.pop(run_id, None)  # The open simulation still has the old size.
+    return result
+
+
+@app.delete("/api/runs/{run_id}/real-scale")
+def delete_real_scale(run_id: str) -> dict[str, Any]:
+    root = _measurable_run(run_id)
+    with _SIMULATION_LOCK:
+        remove_real_scale(root)
+        _SIMULATION_SESSIONS.pop(run_id, None)
+    return {"run_id": run_id, "real_scale": None}
 
 
 @app.get("/api/runs/{run_id}/logs")
@@ -306,14 +361,14 @@ def simulate_existing_run(run_id: str, steps: int = 500) -> dict[str, Any]:
     if not 1 <= steps <= 100_000:
         raise HTTPException(422, "steps must be between 1 and 100000")
     root = _run_root(run_id)
-    _manifest(root)
-    model_path = root / "mujoco" / "validation_scene.xml"
+    model_path, _, calibrated = simulation_scene(root, _manifest(root))
     if not model_path.is_file():
         raise HTTPException(409, "This run has no MuJoCo validation scene")
     report_path = root / "reports" / f"simulation-dashboard-{uuid.uuid4().hex[:10]}.json"
     logger = make_logger(root / "logs" / "dashboard-simulation.jsonl", name="real2sim-dashboard")
     try:
-        result = simulate_validation(model_path, report_path, steps, logger)
+        if calibrated: steps = steps_to_land(model_path, steps)
+        result = {**simulate_validation(model_path, report_path, steps, logger), "calibrated": calibrated}
     except (FileNotFoundError, RuntimeError, ValueError) as error:
         raise HTTPException(409, str(error)) from error
     return {**result, "report_url": f"/api/runs/{run_id}/artifacts/{report_path.relative_to(root)}"}
@@ -498,12 +553,13 @@ def start_job(job_id: str, config: dict[str, Any] | None = None) -> dict[str, An
     job = get_job(job_id)
     if not job: raise HTTPException(404, "Job not found")
     if job["status"] in {"queued", "running"}: raise HTTPException(409, "Job is already running")
+    if config is None and job["config_json"]:
+        config = json.loads(job["config_json"])  # A restart keeps the settings the run was started with.
     try:
-        from .config import PipelineConfig
         PipelineConfig.from_dict(config)
     except (TypeError, ValueError) as error:
         raise HTTPException(422, str(error)) from error
-    submit_job(job_id, config)
+    if not submit_job(job_id, config): raise HTTPException(409, "Job is already running")
     return {"job_id": job_id, "status": "queued"}
 
 

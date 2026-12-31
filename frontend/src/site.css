@@ -194,6 +194,10 @@ th, td { padding-left: 24px; padding-right: 14px; }
 .status-pill { padding: 6px 11px; border: 0; border-radius: 14px; background: #ffffff12; font-size: 13px; }
 .status-pill.success { background: #5cc7921f; }
 .status-pill.running { background: #f2aa4024; }
+.status-pill.interrupted { background: #f2aa4024; color: #f6c45d; }
+.status-pill.interrupted .status-dot { background: var(--amber); }
+.run-interrupted { flex-wrap: wrap; color: #f6c45d; }
+.run-interrupted > span { flex: 1 1 260px; }
 .status-pill.error { background: #ef6a5b24; }
 .status-pill .status-dot { width: 6px; height: 6px; box-shadow: none !important; }
 .viewer-stage { background: #0d1018; }
@@ -278,6 +282,29 @@ th, td { padding-left: 24px; padding-right: 14px; }
   .metric-card > strong { font-size: 25px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation-duration: .01ms !important; } }
+
+/* Real size, below the home page viewer */
+.viewer-stage.is-picking canvas { cursor: crosshair; }
+.real-size { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 14px; padding: 16px 20px; border-radius: 16px; background: var(--panel); }
+.model-area { position: relative; }
+/* Over the model while marking, so the steps and the marks are on screen together. */
+.real-size.is-measuring { position: absolute; z-index: 6; top: 14px; left: 14px; right: 14px; margin: 0; background: #11141deb; box-shadow: 0 0 0 1px #f2aa4066, 0 16px 40px #00000080; }
+.real-size > svg { flex: none; color: var(--cyan); }
+.real-size-copy { flex: 1 1 280px; min-width: 0; }
+.real-size-copy strong { display: block; font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.real-size-copy span { display: block; margin-top: 3px; color: var(--muted); font-size: 14px; }
+.real-size-copy .real-size-error { color: #ff9d90; }
+.real-size-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.real-size-actions a { text-decoration: none; }
+.real-size-actions input, .real-size-actions select { height: 42px; padding: 0 12px; border: 1px solid #ffffff2e; border-radius: 12px; background: var(--bg); color: var(--text); font: inherit; font-size: 16px; }
+.real-size-actions input { width: 96px; }
+.create-hint { margin: 14px 0 0; color: var(--muted); font-size: 14px; }
+.create-hint strong { color: var(--text); font-weight: 500; }
+.is-picking .viewer-help, .is-picking .viewer-overlay { visibility: hidden; }
+@media (max-width: 760px) {
+  .real-size.is-measuring { padding: 12px 14px; gap: 10px; }
+  .real-size.is-measuring > svg, .real-size.is-measuring .real-size-copy span:not(.real-size-error) { display: none; }
+}
 
 /* Vehicles marked in a run's photos, below its model */
 .vehicle-photos { scroll-margin-top: calc(var(--header) + 20px); }

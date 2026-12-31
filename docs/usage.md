@@ -60,6 +60,8 @@ backend/.venv/bin/python -m backend.cli process --input data/sample/my-capture \
 
 Supplying only a distance is insufficient to determine which reconstructed points it refers to; that run remains normalized and uncalibrated.
 
+On the website, use **Set real size** below a finished model instead: mark the two ends of something you measured and type its length. The backend then writes `real_scale/` in that run with the size, a MuJoCo scene in metres, a physics check in newtons and `model_in_metres.obj`. The reconstruction's own files stay as they were, and **Remove size** deletes only that folder. The scanned scene is fixed in place in the simulation, and its own weight is not estimated; only the 250 g test ball moves.
+
 ## Reproduce the banana result
 
 The pictures and the first row of results on the [front page](../README.md) come from 16 photos published by Piero Toffanin under the MIT licence. Use the `images` folder only: the `banana.png` beside it is a picture of someone else's 3D model, not a photo.
@@ -92,8 +94,9 @@ backend/.venv/bin/python -m backend.cli serve --host 127.0.0.1 --port 8000
 
 - `GET /api/health`
 - `POST /api/jobs` (multipart `files` field; accepts images, ZIP or video)
-- `POST /api/jobs/{job_id}/run` (optional JSON pipeline config)
+- `POST /api/jobs/{job_id}/run` (optional JSON pipeline config; without one, a restart reuses the job's earlier settings)
 - `GET /api/jobs/{job_id}`
+- `PUT /api/runs/{run_id}/real-scale` (`points`: two XYZ points on the finished model, `distance_m`) and `DELETE` to remove it
 - `GET /api/jobs/{job_id}/logs`
 - `GET /api/jobs/{job_id}/artifacts`
 - `GET /api/jobs/{job_id}/artifacts/{path}`
@@ -103,6 +106,8 @@ backend/.venv/bin/python -m backend.cli serve --host 127.0.0.1 --port 8000
 - `GET /api/experiments/drone-inference/latest` and `POST /api/experiments/drone-inference` for the existing checkpoint's inference workflow.
 
 The API stores jobs and artifacts locally in SQLite and `data/outputs/{job_id}/`. It does not expose arbitrary filesystem paths. Dashboard discovery reads existing run manifests; it does not create project records. Live simulation state stays in memory and does not overwrite saved validation reports.
+
+If the backend stops while a run is queued or in progress, the next start marks that run `interrupted`. **Restart run** on the Runs & reports page starts it again from the uploaded files, from the first step. Only one backend works on an outputs folder at a time: a second one keeps new runs waiting until the first has finished.
 
 ## Dashboard frontend
 

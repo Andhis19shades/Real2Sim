@@ -221,7 +221,8 @@ export class CityView {
     // Full rate while the user is moving something, half rate while only the water moves.
     const busy = now - this.lastInput < 1600 || this.target > 3.1 || Math.abs(this.target - this.progress) > 0.002
     if (now - this.lastDraw < (busy ? 14 : 31)) return
-    const delta = Math.min((now - this.last) / 1000, 0.1)
+    // The first frame can carry a time from just before start(), and a negative step would overshoot the shots.
+    const delta = Math.min(Math.max(0, now - this.last) / 1000, 0.1)
     this.last = this.lastDraw = now
     if (busy) this.adapt(delta)
     this.progress = THREE.MathUtils.damp(this.progress, this.target, 5.5, delta)

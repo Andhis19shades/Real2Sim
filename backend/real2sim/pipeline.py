@@ -28,11 +28,11 @@ def run_pipeline(source: Path, run_root: Path, config: PipelineConfig | None = N
     config = config or PipelineConfig()
     config.validate()
     run_root = run_root.resolve()
-    for generated in ("frames", "preprocessing", "reconstruction", "pointcloud", "mesh", "blender", "mujoco", "reports", "logs"):
+    # First, so a stop during this cleanup cannot leave an old result that looks complete.
+    (run_root / "manifest.json").unlink(missing_ok=True)
+    for generated in ("frames", "preprocessing", "reconstruction", "pointcloud", "mesh", "blender", "mujoco", "reports", "logs", "real_scale"):
         path = run_root / generated
         if path.exists(): shutil.rmtree(path)
-    stale_manifest = run_root / "manifest.json"
-    if stale_manifest.exists(): stale_manifest.unlink()
     run_root.mkdir(parents=True, exist_ok=True)
     logger = make_logger(run_root / "logs" / "run.jsonl")
     manifest_path = run_root / "manifest.json"

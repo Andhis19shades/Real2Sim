@@ -1,18 +1,27 @@
 import { useEffect, useRef } from 'react'
+import type { RefObject } from 'react'
 import { CityView } from '../scene/view'
 import { footageUrl } from '../scene/footage'
 
-type Props = { progress: number; paused: boolean; onReady: () => void; onUnavailable: () => void }
+type Props = { progressRef: RefObject<number>; sceneRef: RefObject<((progress: number) => void) | null>; paused: boolean; onReady: () => void; onUnavailable: () => void }
 
 /** Owns the WebGL backdrop. It only draws while it is on screen and the tab is visible. */
-export default function SceneCanvas({ progress, paused, onReady, onUnavailable }: Props) {
+export default function SceneCanvas({ progressRef, sceneRef, paused, onReady, onUnavailable }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const viewRef = useRef<CityView | null>(null)
   const onScreen = useRef(true)
   const pausedRef = useRef(paused)
-  const progressRef = useRef(progress)
 
   useEffect(() => {
+    // Building the city is slow. Waiting a moment skips the throwaway mount React makes in development.
+    let cancelled = false
+    let cleanUp: (() => void) | undefined
+    queueMicrotask(() => { if (!cancelled) cleanUp = setUp() })
+    return () => { cancelled = true; cleanUp?.() }
+    // The view is created once; later prop changes go through the effect below.
+  }, [])
+
+  const setUp = () => {
     const canvas = canvasRef.current
     const host = canvas?.parentElement
     if (!canvas || !host) return
@@ -25,6 +34,7 @@ export default function SceneCanvas({ progress, paused, onReady, onUnavailable }
     }
     viewRef.current = view
     view.setProgress(progressRef.current)
+    sceneRef.current = (progress) => view.setProgress(progress)
     const sync = () => {
       if (onScreen.current && !pausedRef.current && !document.hidden) view.start()
       else view.stop()
@@ -74,15 +84,10 @@ export default function SceneCanvas({ progress, paused, onReady, onUnavailable }
       document.documentElement.removeEventListener('pointerleave', leave)
       canvas.removeEventListener('webglcontextlost', lost)
       viewRef.current = null
+      sceneRef.current = null
       view.dispose()
     }
-    // The view is created once; later prop changes go through the effects below.
-  }, [])
-
-  useEffect(() => {
-    progressRef.current = progress
-    viewRef.current?.setProgress(progress)
-  }, [progress])
+  }
 
   useEffect(() => {
     pausedRef.current = paused

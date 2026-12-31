@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js'
 import { api } from '../api'
+import type { ModelPoint } from './RealSize'
 
 export type PreviewMode = 'pointcloud' | 'dense' | 'mesh' | 'collision' | 'cameras' | 'simulation'
 
@@ -14,10 +15,18 @@ type Props = {
   resetToken: number
   simulationPosition?: number[] | null
   simulationOrientationWxyz?: number[] | null
+  /** Size of one model unit in the simulation, whose positions are metres once the run has a real size. */
+  simulationMetresPerUnit?: number
+  simulationStartHeight?: number | null
+  /** While playing, the ball glides between the states the backend returns. */
+  simulationPlaying?: boolean
+  /** When set, a click on the mesh reports the point that was hit. */
+  onPickPoint?: (point: ModelPoint) => void
+  marks?: ModelPoint[]
 }
 
-async function readArtifact(url: string): Promise<Response> {
-  const response = await fetch(url)
+async function readArtifact(url: string, signal?: AbortSignal): Promise<Response> {
+  const response = await fetch(url, { signal })
   if (!response.ok) throw new Error(`Artifact request failed (${response.status})`)
   if (!url.endsWith('.gz')) return response
   // The static showcase stores packed files. Some hosts unpack them on the way, so check the bytes first.
@@ -84,10 +93,10 @@ function hasUsableNormals(geometry: THREE.BufferGeometry): boolean {
 const SFM_FRAME_ARTIFACTS = new Set(['mesh/textured_mesh.ply', 'mesh/raw_mesh.ply', 'pointcloud/dense_cloud.ply', 'pointcloud/dense_subject_cloud.ply', 'pointcloud/sparse_cloud.ply'])
 
 // SfM-to-normalized transform the run recorded, or null when the run did not save one.
-async function readNormalization(runId: string, artifacts: string[]): Promise<THREE.Matrix4 | null> {
+async function readNormalization(runId: string, artifacts: string[], signal: AbortSignal): Promise<THREE.Matrix4 | null> {
   const path = artifacts.find((item) => item === 'pointcloud/pointcloud_report.json')
   if (!path) return null
-  const response = await readArtifact(api.runArtifact(runId, path))
+  const response = await readArtifact(api.runArtifact(runId, path), signal)
   const report = await response.json() as { coordinate_transform_4x4?: number[][] }
   const values = report.coordinate_transform_4x4?.flat() ?? []
   if (values.length !== 16 || !values.every(Number.isFinite)) return null
@@ -181,16 +190,32 @@ function makePlyObject(geometry: THREE.BufferGeometry, mode: PreviewMode, textur
   }))
 }
 
-type ProbePose = { position?: number[] | null; orientation?: number[] | null }
+type ProbePose = { position?: number[] | null; orientation?: number[] | null; metresPerUnit?: number; startHeight?: number | null }
+
+type ProbeGlide = {
+  fromPosition: THREE.Vector3; toPosition: THREE.Vector3
+  fromQuaternion: THREE.Quaternion; toQuaternion: THREE.Quaternion
+  startedAt: number; duration: number
+}
+
+const NO_MARKS: ModelPoint[] = []
 
 // Same radius as probe_sphere in the backend's MuJoCo scene, so the ball touches what it hits.
 const PROBE_RADIUS = 0.08
 
-function placeProbe(probe: THREE.Object3D, { position, orientation }: ProbePose) {
+function placeProbe(probe: THREE.Object3D, { position, orientation, metresPerUnit = 1 }: ProbePose) {
   probe.visible = Boolean(position && position.length >= 3)
   if (!position || position.length < 3) return
-  probe.position.set(position[0], position[1], position[2])
+  // The model stays in its own units, so the ball is brought to them.
+  probe.position.set(position[0], position[1], position[2]).divideScalar(metresPerUnit)
+  probe.scale.setScalar(1 / metresPerUnit)
   if (orientation?.length === 4) probe.quaternion.set(orientation[1], orientation[2], orientation[3], orientation[0])
+}
+
+// Where the drop starts, so the opening view leaves room for it above the model.
+function placeDropStart(dropStart: THREE.Object3D, modelHeight: number, { startHeight, metresPerUnit = 1 }: ProbePose) {
+  dropStart.position.set(0, 0, startHeight ? startHeight / metresPerUnit : Math.max(0.75, modelHeight + 0.5))
+  dropStart.scale.setScalar(1 / metresPerUnit)
 }
 
 function finiteObjectBounds(object: THREE.Object3D): THREE.Box3 {
@@ -201,19 +226,24 @@ function finiteObjectBounds(object: THREE.Object3D): THREE.Box3 {
     const positions = geometry?.getAttribute?.('position') as THREE.BufferAttribute | undefined
     if (!positions || positions.count === 0) return
     const stride = Math.max(1, Math.floor(positions.count / 100_000))
-    const samples: THREE.Vector3[] = []
+    const sampleCount = Math.ceil(positions.count / stride)
+    const axes = [0, 1, 2].map(() => new Float64Array(sampleCount))
+    let used = 0
     const point = new THREE.Vector3()
     for (let index = 0; index < positions.count; index += stride) {
       point.fromBufferAttribute(positions, index).applyMatrix4(child.matrixWorld)
-      if (Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z)) samples.push(point.clone())
+      if (Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z)) {
+        axes.forEach((values, axis) => { values[used] = point.getComponent(axis) })
+        used += 1
+      }
     }
-    if (child instanceof THREE.Points && samples.length >= 200) {
-      const axes = [0, 1, 2].map((axis) => samples.map((sample) => sample.getComponent(axis)).sort((a, b) => a - b))
-      const low = axes.map((values) => values[Math.floor((values.length - 1) * 0.005)])
-      const high = axes.map((values) => values[Math.ceil((values.length - 1) * 0.995)])
+    if (child instanceof THREE.Points && used >= 200) {
+      const sorted = axes.map((values) => values.subarray(0, used).sort())
+      const low = sorted.map((values) => values[Math.floor((values.length - 1) * 0.005)])
+      const high = sorted.map((values) => values[Math.ceil((values.length - 1) * 0.995)])
       bounds.union(new THREE.Box3(new THREE.Vector3(...low), new THREE.Vector3(...high)))
     } else {
-      samples.forEach((sample) => bounds.expandByPoint(sample))
+      for (let index = 0; index < used; index += 1) bounds.expandByPoint(point.set(axes[0][index], axes[1][index], axes[2][index]))
     }
   })
   if (bounds.isEmpty()) bounds.setFromObject(object)
@@ -241,15 +271,26 @@ function markerCloud(cameraPositions: THREE.Vector3[], viewDirections: THREE.Vec
   return group
 }
 
-export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode, resetToken, simulationPosition, simulationOrientationWxyz }: Props) {
+export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode, resetToken, simulationPosition, simulationOrientationWxyz, simulationMetresPerUnit = 1, simulationStartHeight, simulationPlaying = false, onPickPoint, marks = NO_MARKS }: Props) {
   // The dashboard refreshes on a timer and passes a new array each time. Keep the same one while its
   // contents match, or every refresh would reload the model and throw away the user's view.
   const artifactKey = suppliedArtifacts.join('\n')
   const artifacts = useMemo(() => (artifactKey ? artifactKey.split('\n') : []), [artifactKey])
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const playingRef = useRef(simulationPlaying)
+  playingRef.current = simulationPlaying
   const resetViewRef = useRef<(() => void) | null>(null)
   const simulatedProbeRef = useRef<THREE.Mesh | null>(null)
   const probePoseRef = useRef<ProbePose>({})
+  const glideRef = useRef<ProbeGlide | null>(null)
+  const lastPoseAtRef = useRef(0)
+  // Asks for one new picture. Nothing is drawn while the view stands still.
+  const redrawRef = useRef<() => void>(() => undefined)
+  const dropStartRef = useRef<{ object: THREE.Object3D; modelHeight: number } | null>(null)
+  const pickRef = useRef<Props['onPickPoint']>(undefined)
+  pickRef.current = onPickPoint
+  const marksRef = useRef<ModelPoint[]>(marks)
+  marksRef.current = marks
   const [state, setState] = useState<'loading' | 'ready' | 'empty' | 'error'>('loading')
   const [message, setMessage] = useState('Preparing WebGL workspace')
   const [loadedCount, setLoadedCount] = useState<number | null>(null)
@@ -278,10 +319,16 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
       return
     }
     let disposed = false
+    let needsDraw = true
+    const redraw = () => { needsDraw = true }
+    redrawRef.current = redraw
+    // Leaving a view stops its download instead of finishing it in the background.
+    const abort = new AbortController()
     let frameId = 0
     let resizeObserver: ResizeObserver | null = null
     let visibility: IntersectionObserver | null = null
     let onScreen = true
+    let inModelFrame = true
     let controls: OrbitControls | null = null
     let renderer: THREE.WebGLRenderer | null = null
     let rootObject: THREE.Object3D | null = null
@@ -304,6 +351,23 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
     camera.add(keyLight, keyLight.target)
     keyLight.target.position.set(0, 0, -1)
     scene.add(camera)
+    const markGeometry = new THREE.SphereGeometry(1, 20, 14)
+    const markMaterial = new THREE.MeshBasicMaterial({ color: 0xf2aa40, depthTest: false, transparent: true, toneMapped: false })
+    const markDots = [0, 1].map(() => new THREE.Mesh(markGeometry, markMaterial))
+    const markLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+      new THREE.LineBasicMaterial({ color: 0xf2aa40, depthTest: false, transparent: true, toneMapped: false }))
+    markLine.frustumCulled = false
+    for (const item of [...markDots, markLine]) { item.renderOrder = 10; item.visible = false; scene.add(item) }
+    // Marks keep the same size on screen, so they stay precise when zoomed in.
+    const placeMarks = () => {
+      markDots.forEach((dot, index) => {
+        const mark = marksRef.current[index]
+        dot.visible = Boolean(mark)
+        if (mark) dot.scale.setScalar(dot.position.set(...mark).distanceTo(camera.position) * 0.0075)
+      })
+      markLine.visible = marksRef.current.length === 2
+      if (markLine.visible) markLine.geometry.setFromPoints(markDots.map((dot) => dot.position))
+    }
     let viewDirection = new THREE.Vector3(0.8, -1, 0.66)
 
     const resize = () => {
@@ -313,6 +377,7 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
       renderer.setSize(width, height, false)
       camera.aspect = width / height
       camera.updateProjectionMatrix()
+      redraw()
     }
 
     const fitView = () => {
@@ -332,8 +397,29 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
       camera.far = Math.max(radius * 30, 10)
       camera.updateProjectionMatrix()
       controls.update()
+      redraw()
     }
     resetViewRef.current = fitView
+
+    const drawnPosition = new THREE.Vector3()
+    const drawnQuaternion = new THREE.Quaternion()
+    const draw = () => {
+      if (!renderer) return
+      needsDraw = false
+      drawnPosition.copy(camera.position)
+      drawnQuaternion.copy(camera.quaternion)
+      placeMarks()
+      renderer.render(scene, camera)
+    }
+
+    // Prepares the model for the graphics chip while it is still below the fold, so scrolling to it does not stall.
+    const warmUp = async (texture: THREE.Texture | null) => {
+      await renderer?.compileAsync(scene, camera).catch(() => undefined)
+      if (disposed || onScreen) return
+      if (texture) renderer?.initTexture(texture)
+      await new Promise((resolve) => window.setTimeout(resolve, 60))
+      if (!disposed && !onScreen) draw()
+    }
 
     const mountRenderer = () => {
       try {
@@ -357,7 +443,21 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
       // Leave the wheel to the page until the viewer has been clicked, so scrolling past it works.
       controls.enableZoom = false
       const canvas = renderer.domElement
+      canvas.addEventListener('webglcontextrestored', redraw)
       canvas.addEventListener('pointerdown', () => { if (controls) controls.enableZoom = true })
+      // A click marks a point. A drag turns the model.
+      let pressed: { x: number; y: number } | null = null
+      canvas.addEventListener('pointerdown', (event) => { pressed = event.button === 0 && event.isPrimary ? { x: event.clientX, y: event.clientY } : null })
+      canvas.addEventListener('pointerup', (event) => {
+        const start = pressed
+        pressed = null
+        if (!start || !pickRef.current || !rootObject || !inModelFrame || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return
+        const box = canvas.getBoundingClientRect()
+        const raycaster = new THREE.Raycaster()
+        raycaster.setFromCamera(new THREE.Vector2((event.clientX - box.left) / box.width * 2 - 1, 1 - (event.clientY - box.top) / box.height * 2), camera)
+        const hit = raycaster.intersectObject(rootObject, true)[0]
+        if (hit) pickRef.current([hit.point.x, hit.point.y, hit.point.z])
+      })
       canvas.addEventListener('pointerleave', (event) => { if (controls && event.pointerType === 'mouse' && event.buttons === 0) controls.enableZoom = false })
       visibility = new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting })
       visibility.observe(host)
@@ -369,7 +469,19 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
         frameId = window.requestAnimationFrame(render)
         if (!onScreen) return
         controls.update()
-        renderer.render(scene, camera)
+        const glide = glideRef.current
+        if (glide && probe) {
+          const t = Math.min(1, (performance.now() - glide.startedAt) / glide.duration)
+          probe.position.lerpVectors(glide.fromPosition, glide.toPosition, t)
+          probe.quaternion.slerpQuaternions(glide.fromQuaternion, glide.toQuaternion, t)
+          if (t === 1) glideRef.current = null
+          needsDraw = true
+        }
+        // Far below one pixel, so a slowing turn still ends smoothly.
+        const moved = drawnPosition.distanceTo(camera.position) > camera.position.distanceTo(controls.target) * 1e-5
+          || Math.abs(drawnQuaternion.x - camera.quaternion.x) + Math.abs(drawnQuaternion.y - camera.quaternion.y)
+            + Math.abs(drawnQuaternion.z - camera.quaternion.z) + Math.abs(drawnQuaternion.w - camera.quaternion.w) > 1e-5
+        if (needsDraw || moved) draw()
       }
       frameId = window.requestAnimationFrame(render)
       return true
@@ -379,12 +491,13 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
       if (!mountRenderer()) return
       try {
         let object: THREE.Object3D | null = null
+        let texture: THREE.Texture | null = null
         if (mode === 'cameras') {
           const path = artifacts.find((item) => item === 'reconstruction/reconstruction_report.json')
           if (!path) throw new Error('This run did not save a camera pose report.')
-          const response = await readArtifact(api.runArtifact(runId, path))
+          const response = await readArtifact(api.runArtifact(runId, path), abort.signal)
           const report = await response.json() as { camera_poses?: Array<{ camera_from_world_4x4?: number[][] }> }
-          const normalization = await readNormalization(runId, artifacts)
+          const normalization = await readNormalization(runId, artifacts, abort.signal)
           const cameraFrames = (report.camera_poses ?? []).flatMap((pose) => {
             if (!pose.camera_from_world_4x4 || pose.camera_from_world_4x4.length !== 4) return []
             const values = pose.camera_from_world_4x4.flat()
@@ -405,7 +518,7 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
           const paths = artifacts.filter((item) => /^blender\/collision\/collision_\d+\.obj$/.test(item))
           if (paths.length === 0) throw new Error('Collision geometry is not available for this run.')
           const loaded = await Promise.all(paths.map(async (path, index) => {
-            const response = await readArtifact(api.runArtifact(runId, path))
+            const response = await readArtifact(api.runArtifact(runId, path), abort.signal)
             const value = new OBJLoader().parse(await response.text())
             const palette = [0x54b8ef, 0x8f75ee, 0x5fd3ba, 0xe6ad65]
             value.traverse((child) => {
@@ -426,7 +539,6 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
             ? artifacts.find((item) => item === 'pointcloud/processed_cloud.ply') ?? artifacts.find((item) => item === 'pointcloud/sparse_cloud.ply')
             : undefined
           // Load the photo texture first: without it the vertex-coloured mesh is the better picture.
-          let texture: THREE.Texture | null = null
           if ((mode === 'mesh' || mode === 'simulation') && artifacts.includes('mesh/textured_mesh.ply') && artifacts.includes('mesh/texture.jpg')) {
             texture = await new THREE.TextureLoader().loadAsync(api.runArtifact(runId, 'mesh/texture.jpg')).catch(() => null)
             if (texture) {
@@ -442,16 +554,19 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
               : artifacts.find((item) => item === 'pointcloud/processed_cloud.ply')
                 ?? artifacts.find((item) => item === 'pointcloud/sparse_cloud.ply')
           if (!path) throw new Error(`${mode === 'dense' ? 'Dense point cloud' : mode === 'mesh' ? 'Mesh' : 'Point cloud'} artifact is not available for this run.`)
-          const response = await readArtifact(api.runArtifact(runId, path))
+          const response = await readArtifact(api.runArtifact(runId, path), abort.signal)
           if (path.endsWith('.obj')) {
             object = new OBJLoader().parse(await response.text())
           } else {
-            const geometry = prepareGeometry(new PLYLoader().parse(await response.arrayBuffer()))
+            const data = await response.arrayBuffer()
+            if (disposed) return
+            const geometry = prepareGeometry(new PLYLoader().parse(data))
             setLoadedCount(geometry.getAttribute('position')?.count ?? null)
             const modelObject = makePlyObject(geometry, mode, texture)
             if (SFM_FRAME_ARTIFACTS.has(path)) {
-              const normalization = await readNormalization(runId, artifacts)
+              const normalization = await readNormalization(runId, artifacts, abort.signal)
               if (normalization) modelObject.applyMatrix4(normalization)
+              else inModelFrame = false
             }
             if (mode === 'mesh' || mode === 'simulation') viewDirection = facingDirection(modelObject)
             if (mode === 'simulation') {
@@ -460,7 +575,8 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
               // Leave room in the opening view for the start of the drop, above the model.
               const bounds = finiteObjectBounds(modelObject)
               const dropStart = new THREE.Mesh(new THREE.SphereGeometry(PROBE_RADIUS, 8, 6), new THREE.MeshBasicMaterial())
-              dropStart.position.set(0, 0, Math.max(0.75, bounds.max.z - bounds.min.z + 0.5))
+              dropStartRef.current = { object: dropStart, modelHeight: bounds.max.z - bounds.min.z }
+              placeDropStart(dropStart, bounds.max.z - bounds.min.z, probePoseRef.current)
               dropStart.visible = false
               assembly.add(dropStart)
               probe = new THREE.Mesh(
@@ -483,6 +599,7 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
         scene.add(object)
         fitView()
         setState('ready')
+        if (!onScreen) void warmUp(texture)
         setMessage(mode === 'cameras'
           ? 'Camera poses loaded from the selected run'
           : mode === 'dense' && !artifacts.includes('pointcloud/dense_cloud.ply')
@@ -496,15 +613,23 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
       }
     }
 
-    void load()
+    // Skips the throwaway mount React makes in development.
+    queueMicrotask(() => { if (!disposed) void load() })
     return () => {
       disposed = true
+      abort.abort()
+      glideRef.current = null
       window.cancelAnimationFrame(frameId)
       resizeObserver?.disconnect()
       visibility?.disconnect()
       controls?.dispose()
       resetViewRef.current = null
       simulatedProbeRef.current = null
+      dropStartRef.current = null
+      markGeometry.dispose()
+      markMaterial.dispose()
+      markLine.geometry.dispose()
+      markLine.material.dispose()
       probe?.geometry.dispose()
       probe?.material.dispose()
       if (rootObject) {
@@ -529,9 +654,36 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
   }, [runId, artifacts, mode])
 
   useEffect(() => {
-    probePoseRef.current = { position: simulationPosition, orientation: simulationOrientationWxyz }
-    if (simulatedProbeRef.current) placeProbe(simulatedProbeRef.current, probePoseRef.current)
-  }, [simulationPosition, simulationOrientationWxyz])
+    probePoseRef.current = { position: simulationPosition, orientation: simulationOrientationWxyz, metresPerUnit: simulationMetresPerUnit, startHeight: simulationStartHeight }
+    const probe = simulatedProbeRef.current
+    const now = performance.now()
+    const interval = now - lastPoseAtRef.current
+    lastPoseAtRef.current = now
+    if (!probe) return
+    const wasVisible = probe.visible
+    const fromPosition = probe.position.clone()
+    const fromQuaternion = probe.quaternion.clone()
+    placeProbe(probe, probePoseRef.current)
+    glideRef.current = null
+    if (playingRef.current && wasVisible && probe.visible) {
+      glideRef.current = {
+        fromPosition, fromQuaternion, toPosition: probe.position.clone(), toQuaternion: probe.quaternion.clone(),
+        startedAt: now, duration: Math.min(400, Math.max(60, interval)),
+      }
+      probe.position.copy(fromPosition)
+      probe.quaternion.copy(fromQuaternion)
+    }
+    redrawRef.current()
+  }, [simulationPosition, simulationOrientationWxyz, simulationMetresPerUnit, simulationStartHeight])
+
+  useEffect(() => { redrawRef.current() }, [marks])
+
+  useEffect(() => {
+    const dropStart = dropStartRef.current
+    if (!dropStart) return
+    placeDropStart(dropStart.object, dropStart.modelHeight, probePoseRef.current)
+    resetViewRef.current?.()
+  }, [simulationMetresPerUnit, simulationStartHeight])
 
   useEffect(() => {
     if (resetToken === 0) return
@@ -539,13 +691,13 @@ export default function ThreePreview({ runId, artifacts: suppliedArtifacts, mode
   }, [resetToken])
 
   return (
-    <div className={`viewer-stage viewer-${state}`} ref={containerRef}>
+    <div className={`viewer-stage viewer-${state} ${onPickPoint ? 'is-picking' : ''}`} ref={containerRef}>
       <div className="viewer-gridwash" aria-hidden="true" />
       <div className="viewer-overlay viewer-overlay-top">
         {loadedCount !== null && <span className="viewer-chip viewer-count">{loadedCount.toLocaleString()} {mode === 'cameras' ? 'poses' : mode === 'collision' ? 'hulls' : mode === 'pointcloud' || mode === 'dense' ? 'points' : 'vertices'}</span>}
         {state === 'ready' && mode === 'dense' && !artifacts.includes('pointcloud/dense_cloud.ply') && <span className="viewer-chip viewer-count">Showing sparse points</span>}
       </div>
-      {state === 'ready' && notice && <p role="note" style={{ position: 'absolute', left: 16, bottom: 72, zIndex: 3, maxWidth: 420, margin: 0, padding: '8px 12px', borderRadius: 10, background: 'rgba(12, 17, 32, 0.82)', color: '#f3d9a4', fontSize: 13, lineHeight: 1.45, pointerEvents: 'none' }}>{notice}</p>}
+      {state === 'ready' && notice && !onPickPoint && <p role="note" style={{ position: 'absolute', left: 16, bottom: 72, zIndex: 3, maxWidth: 420, margin: 0, padding: '8px 12px', borderRadius: 10, background: 'rgba(12, 17, 32, 0.82)', color: '#f3d9a4', fontSize: 13, lineHeight: 1.45, pointerEvents: 'none' }}>{notice}</p>}
       {state !== 'ready' && (
         <div className="viewer-message">
           <span className={`viewer-message-icon ${state}`}>

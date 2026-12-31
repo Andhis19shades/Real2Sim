@@ -68,9 +68,19 @@ export type HealthData = {
   optional_limitations: string[]
 }
 
+export type RealScale = {
+  metres_per_unit: number
+  known_distance_m: number
+  /** Width, depth and height of the whole model. */
+  size_m: number[]
+  points_model: number[][]
+  simulation: Record<string, any>
+}
+
 export type RunDetails = {
   run: RunSummary
   manifest: Record<string, any>
+  real_scale?: RealScale | null
 }
 
 export type LiveSimulationState = {
@@ -83,6 +93,10 @@ export type LiveSimulationState = {
   contact_count: number
   probe_contact_steps: number
   max_probe_contact_force_n: number
+  /** True when lengths are metres and forces are newtons. */
+  calibrated?: boolean
+  metres_per_unit?: number
+  probe_start_height?: number | null
   qpos: number[]
   qvel: number[]
   probe_position: number[] | null
@@ -152,9 +166,20 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(config),
     }),
+  /** Runs the job again from its uploaded files, with the settings it was started with. */
+  restartJob: (jobId: string) =>
+    request<{ job_id: string; status: string }>(`/api/jobs/${encodeURIComponent(jobId)}/run`, { method: 'POST' }),
   jobStatus: (jobId: string) => request<{
     job_id: string; status: string; current_stage: string; error?: string | null
   }>(`/api/jobs/${encodeURIComponent(jobId)}`),
+  setRealScale: (runId: string, points: number[][], distanceM: number) =>
+    request<RealScale>(`/api/runs/${encodeURIComponent(runId)}/real-scale`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ points, distance_m: distanceM }),
+    }),
+  removeRealScale: (runId: string) =>
+    request<unknown>(`/api/runs/${encodeURIComponent(runId)}/real-scale`, { method: 'DELETE' }),
   simulate: (runId: string, steps = 500) => request<Record<string, any>>(
     `/api/runs/${encodeURIComponent(runId)}/simulate?steps=${steps}`, { method: 'POST' },
   ),
