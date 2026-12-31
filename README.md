@@ -4,9 +4,9 @@
 
 Real2Sim works out where each photo was taken, measures millions of 3D points, builds a textured mesh, and creates collision shapes so objects can land on it in MuJoCo. It runs on a laptop without an NVIDIA GPU, from a website or one command, and records timings, memory use, warnings and failures for every run.
 
-[![Preview of the demo: the banana model turning, its collision shapes, and a test ball dropping onto it](docs/images/demo-preview.gif)](docs/video/real2sim-demo.mp4)
+[![Preview of the demo: the banana model turning, its collision shapes, and a test ball dropping onto it](docs/images/demo-preview.gif)](https://cdn.jsdelivr.net/gh/Andhis19shades/Real2Sim@9cfa359/docs/video/real2sim-demo.mp4)
 
-**[Watch the 70-second demo](docs/video/real2sim-demo.mp4)** (no sound): upload, a real 3-minute build sped up, the finished model, and the physics. It is a fresh run, so its figures differ slightly from the table below.
+**[Watch the 70-second demo](https://cdn.jsdelivr.net/gh/Andhis19shades/Real2Sim@9cfa359/docs/video/real2sim-demo.mp4)** (no sound): upload, a real 3-minute build sped up, the finished model, and the physics. It is a fresh run, so its figures differ slightly from the table below.
 
 ![Four stages of one run: a photo of bananas on a carpet, the dense point cloud, the textured mesh, and the coloured collision shapes](docs/images/bananas-stages.jpg)
 
