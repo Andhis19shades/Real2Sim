@@ -119,6 +119,8 @@ function App() {
   const [modelJump, setModelJump] = useState(0)
   const [runDetails, setRunDetails] = useState<RunDetails | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
+  // A job that is queued or has just started has no files to read yet.
+  const [waitingRunId, setWaitingRunId] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [createMode, setCreateMode] = useState<'new' | 'run'>('new')
   const [activeJobId, setActiveJobId] = useState<string | null>(null)
@@ -178,12 +180,22 @@ function App() {
     const id = selectedRunId
     setRunError(null)
     api.run(id).then((value) => {
-      if (active) setRunDetails(value)
+      if (!active) return
+      setRunDetails(value)
+      setWaitingRunId(null)
     }).catch(async (error: unknown) => {
       if (!active) return
-      // A run that has only just started may not have its files yet, so leave the active job alone.
-      if ((error as { status?: number }).status === 404 && id !== activeJobRef.current) {
-        const fresh = await api.dashboard().catch(() => null)
+      if ((error as { status?: number }).status === 404) {
+        // Only a queued or running job counts here: finished jobs stay listed after their run is deleted.
+        const job = id === activeJobRef.current ? null : await api.jobStatus(id).catch((reason: { status?: number }) => ({ status: reason.status === 404 ? 'none' : 'unknown' }))
+        if (!active) return
+        if (id === activeJobRef.current || job?.status === 'queued' || job?.status === 'running') {
+          setRunDetails((current) => current?.run.run_id === id ? current : null)
+          setWaitingRunId(id)
+          return
+        }
+        // If the job check itself failed, show the error and try again on the next refresh.
+        const fresh = job?.status === 'unknown' ? null : await api.dashboard().catch(() => null)
         if (!active) return
         if (fresh && fresh.latest_run?.run_id !== id) {
           setRunDetails(null)
@@ -194,6 +206,7 @@ function App() {
           return
         }
       }
+      setWaitingRunId(null)
       // Never leave another run's details beside this run's error.
       setRunDetails((current) => current?.run.run_id === id ? current : null)
       setRunError(error instanceof Error ? error.message : 'Run details unavailable')
@@ -222,12 +235,14 @@ function App() {
     if (!activeJobId) return
     let active = true
     let busy = false
+    let failures = 0
     const poll = async () => {
       if (busy) return
       busy = true
       try {
         const current = await api.jobStatus(activeJobId)
         if (!active) return
+        failures = 0
         setJobStatus(current.status)
         if (current.status === 'succeeded' || current.status === 'failed') {
           setActiveJobId(null)
@@ -237,7 +252,9 @@ function App() {
           setViewedRunId(null)
         }
       } catch (error) {
-        if (active) {
+        failures += 1
+        // One missed check says nothing about the job, so keep asking.
+        if (active && ((error as { status?: number }).status === 404 || failures >= 5)) {
           setActiveJobId(null)
           setToast(error instanceof Error ? error.message : 'Could not read pipeline status')
         }
@@ -407,7 +424,7 @@ function App() {
             } finally { setSimulationBusy(false) }
           }} />}
           {page === 'drone' && <DronePage drone={drone} health={health} onUpdate={onDroneUpdate} onToast={setToast} />}
-          {page === 'runs' && <RunsPage dashboard={dashboard} runDetails={runDetails} selectedRunId={selectedRunId} loading={loading || Boolean(selectedRunId && runDetails?.run.run_id !== selectedRunId && !runError)} error={runError} onSelect={setSelectedRunId} onOpenModel={openModel} onNew={() => openCreate('run')} />}
+          {page === 'runs' && <RunsPage dashboard={dashboard} runDetails={runDetails} selectedRunId={selectedRunId} loading={loading || Boolean(selectedRunId && runDetails?.run.run_id !== selectedRunId && !runError)} waiting={Boolean(selectedRunId) && waitingRunId === selectedRunId} error={runError} onSelect={setSelectedRunId} onOpenModel={openModel} onNew={() => openCreate('run')} />}
           {page === 'logs' && <LogsPage run={currentRun} logs={logRecords} onRefresh={() => selectedRunId && api.logs(selectedRunId).then((result) => setLogRecords(result.logs))} />}
           {page === 'settings' && <SettingsPage health={health} healthError={healthError} />}
         </main>
@@ -758,14 +775,14 @@ function ImageViewer({ title, src }: { title: string; src: string }) {
   return <section className="panel image-viewer-card"><div className="image-viewer-heading"><div><h2>{title}</h2></div><a className="icon-button image-download" href={src} download aria-label={`Download ${title}`}><Download size={15} /></a></div><div className="image-viewer">{failed ? <EmptyState title="Image could not load" detail="The backend artifact endpoint did not return an image." compact /> : <img src={src} alt={title} onError={() => setFailed(true)} />}</div></section>
 }
 
-function RunsPage({ dashboard, runDetails, selectedRunId, loading, error, onSelect, onOpenModel, onNew }: { dashboard: DashboardData | null; runDetails: RunDetails | null; selectedRunId: string | null; loading: boolean; error: string | null; onSelect: (id: string) => void; onOpenModel: (id: string) => void; onNew: () => void }) {
+function RunsPage({ dashboard, runDetails, selectedRunId, loading, waiting, error, onSelect, onOpenModel, onNew }: { dashboard: DashboardData | null; runDetails: RunDetails | null; selectedRunId: string | null; loading: boolean; waiting: boolean; error: string | null; onSelect: (id: string) => void; onOpenModel: (id: string) => void; onNew: () => void }) {
   const [filter, setFilter] = useState('')
   const runs = (dashboard?.recent_runs ?? []).filter((run) => `${run.dataset} ${run.run_id} ${run.status}`.toLowerCase().includes(filter.toLowerCase()))
   const artifacts = runDetails?.manifest?.artifacts ? Object.keys(runDetails.manifest.artifacts) as string[] : []
   const failure = runDetails?.manifest?.errors?.[0] as { stage?: string; message?: string } | undefined
   return <><PageHeader title="Runs & reports" subtitle="Manifest-backed history, metrics, logs and downloadable artifacts." actions={<button className="button button-primary" onClick={onNew}><Play size={15} /> New pipeline run</button>} />
     <div className="runs-layout"><section className="panel run-list-panel"><div className="run-list-head"><h2>History</h2><span className="panel-meta">{formatNumber(dashboard?.statistics.tracked_runs)} records</span></div><label className="run-search"><Search size={15} /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Search dataset or run ID" /><span>⌘ K</span></label>{loading && !dashboard ? <LoadingCard title="Reading local manifests" compact /> : runs.length ? <div className="run-list">{runs.map((run) => <button key={run.run_id} className={`run-list-item ${run.run_id === selectedRunId ? 'active' : ''}`} onClick={() => onSelect(run.run_id)}><span className={`run-status-mark ${stateClass(run.status)}`}><Layers3 size={15} /></span><span className="run-list-content"><strong>{run.dataset}</strong><span>{run.run_id}</span><small>{formatTime(run.finished_at_epoch_s ?? run.started_at_epoch_s)}</small></span><span className="run-list-aside"><StatusPill status={run.status} label={run.status} /><ChevronRight size={14} /></span></button>)}</div> : <EmptyState title="No matching runs" detail="Try another search term or start a pipeline." compact />}</section>
-      <section className="panel run-detail-panel">{error && <InlineError text={error} />}{runDetails ? <><div className="run-detail-heading"><div><h2>{runDetails.run.dataset}</h2><p>{runDetails.run.run_id} · {formatTime(runDetails.run.finished_at_epoch_s ?? runDetails.run.started_at_epoch_s)}</p></div><div className="heading-actions"><StatusPill status={runDetails.run.status} label={runDetails.run.status} />{Boolean(runDetails.run.mesh_vertices) && <button className="button button-secondary button-small" onClick={() => onOpenModel(runDetails.run.run_id)}>Open in 3D</button>}</div></div>{runDetails.run.status === 'failed' && <div className="inline-error run-failure"><AlertCircle size={16} /><span><strong>Pipeline stopped{failure?.stage ? ` during ${failure.stage.replaceAll('_', ' ')}` : ''}.</strong> {failure?.message ?? 'Open the run logs and manifest for the recorded failure reason.'}</span></div>}<div className="run-metric-row"><MiniMetric label="Runtime" value={formatDuration(runDetails.run.duration_s)} /><MiniMetric label="Images" value={formatNumber(runDetails.run.registered_images)} /><MiniMetric label="Mesh vertices" value={formatNumber(runDetails.run.mesh_vertices)} /><MiniMetric label="Warnings" value={formatNumber(runDetails.run.warnings)} /></div><div className="run-detail-subhead"><strong>Artifacts</strong><span>{artifacts.length} files</span></div><div className="artifact-grid">{artifacts.slice(0, 36).map((path) => <ArtifactButton key={path} runId={runDetails.run.run_id} path={path} artifacts={artifacts} />)}</div><details className="manifest-details"><summary><FileJson2 size={14} /> Full manifest <ChevronDown size={14} /></summary><pre className="code-panel">{JSON.stringify(runDetails.manifest, null, 2)}</pre></details></> : loading ? <LoadingCard title="Loading run details" /> : <EmptyState title="Select a run" detail="Choose a recorded pipeline run to view its manifest and artifacts." />}</section>
+      <section className="panel run-detail-panel">{error && <InlineError text={error} />}{waiting && !runDetails ? <LoadingCard title="Waiting to start" /> : runDetails ? <><div className="run-detail-heading"><div><h2>{runDetails.run.dataset}</h2><p>{runDetails.run.run_id} · {formatTime(runDetails.run.finished_at_epoch_s ?? runDetails.run.started_at_epoch_s)}</p></div><div className="heading-actions"><StatusPill status={runDetails.run.status} label={runDetails.run.status} />{Boolean(runDetails.run.mesh_vertices) && <button className="button button-secondary button-small" onClick={() => onOpenModel(runDetails.run.run_id)}>Open in 3D</button>}</div></div>{runDetails.run.status === 'failed' && <div className="inline-error run-failure"><AlertCircle size={16} /><span><strong>Pipeline stopped{failure?.stage ? ` during ${failure.stage.replaceAll('_', ' ')}` : ''}.</strong> {failure?.message ?? 'Open the run logs and manifest for the recorded failure reason.'}</span></div>}<div className="run-metric-row"><MiniMetric label="Runtime" value={formatDuration(runDetails.run.duration_s)} /><MiniMetric label="Images" value={formatNumber(runDetails.run.registered_images)} /><MiniMetric label="Mesh vertices" value={formatNumber(runDetails.run.mesh_vertices)} /><MiniMetric label="Warnings" value={formatNumber(runDetails.run.warnings)} /></div><div className="run-detail-subhead"><strong>Artifacts</strong><span>{artifacts.length} files</span></div><div className="artifact-grid">{artifacts.slice(0, 36).map((path) => <ArtifactButton key={path} runId={runDetails.run.run_id} path={path} artifacts={artifacts} />)}</div><details className="manifest-details"><summary><FileJson2 size={14} /> Full manifest <ChevronDown size={14} /></summary><pre className="code-panel">{JSON.stringify(runDetails.manifest, null, 2)}</pre></details></> : loading ? <LoadingCard title="Loading run details" /> : <EmptyState title="Select a run" detail="Choose a recorded pipeline run to view its manifest and artifacts." />}</section>
     </div>
   </>
 }
