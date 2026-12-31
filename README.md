@@ -1,168 +1,109 @@
 # Real2Sim
 
-Real2Sim turns a folder or ZIP of real photographs, or a short MP4/MOV, into a sparse photogrammetric reconstruction, normalized visual and collision meshes, and a MuJoCo model. Each run records input validation, camera registration, configuration, dependency versions, stage timings, metrics, warnings, failures and artifact paths.
+**Turn overlapping photos or a short video into a textured 3D model that is ready for physics simulation.**
 
-The backend is implemented under `backend/`. The initial scaffold and module contracts remain under `docs/` and `modules/`.
+Real2Sim works out where each photo was taken, measures millions of 3D points, builds a textured mesh, and creates collision shapes so objects can land on it in MuJoCo. It runs on a laptop without an NVIDIA GPU, from a website or one command, and records timings, memory use, warnings and failures for every run.
 
-## Current implementation and limitations
+<!-- Demo video: put the link or the embedded video here once it is recorded. -->
 
-- CPU PyCOLMAP runs SIFT feature extraction, exhaustive matching and incremental SfM. Camera intrinsics and extrinsics, registration rate and point reprojection errors are recorded.
-- Open3D filters the sparse or dense reconstructed cloud and builds a Poisson mesh from at most 12,000 deterministic farthest-point samples (60,000 for a dense cloud). The full processed cloud remains available. Photogrammetric points do not guarantee complete surface coverage, so the mesh is reported as a rough envelope.
-- An optional `camera_calibration.json` provides known camera intrinsics. Metric scale requires both `known_distance_m` and two 3D reference points expressed in SfM coordinates. Otherwise the output is normalized and marked uncalibrated.
-- Blender runs headlessly and saves a `.blend` project and OBJ. CoACD creates convex collision pieces. The generated MJCF is loaded by MuJoCo and tested with a dynamic probe.
-- The default PyCOLMAP wheel is CPU-only, so its CUDA/HIP Patch-Match Stereo path is unavailable on this Mac. An optional CPU OpenMVS path imports the COLMAP sparse model and runs multi-view stereo when `InterfaceCOLMAP` and `DensifyPointCloud` are installed. Photos with lens distortion are undistorted before OpenMVS reads them. Dense reconstruction is on by default; when OpenMVS is missing, memory is short or the step fails, the run continues with the sparse points and shows a warning. Sparse points are never labeled dense.
-- When the camera poses show that the photos circle one object, the cloud, mesh and collision geometry are cropped to that object with a margin, growing the crop until everything that stands on the ground and connects to the middle fits. The full cloud is kept in `pointcloud/`. When the evidence is weak, the whole scene is reconstructed and the run shows a warning.
-- The ground is the largest plane that has the cameras above it and does not contradict the direction they were held in, so a screen or wall is not mistaken for it.
-- For dense runs, the photos are projected onto the mesh (`mesh/textured_mesh.ply` and `mesh/texture.jpg`), and the website shows that by default. If texturing fails, the run continues with vertex colours and a warning. Surfaces no photo measured stay open; the back of a one-sided surface is drawn plain. Surfaces that several photos see only from behind are wrong matches, so they are left out of the textured mesh (they remain in `raw_mesh.ply` and in the collision geometry).
-- The backend does not infer ground truth, metric accuracy, or realistic collision geometry from successful file generation. Read per-run reports and warnings.
-- The separate labeled-data vision experiment lives in `backend/vision_experiment/` and is not on the primary reconstruction path.
+![Four stages of one run: a photo of bananas on a carpet, the dense point cloud, the textured mesh, and the coloured collision shapes](docs/images/bananas-stages.jpg)
 
-## Install on Apple Silicon macOS
+<sub>Made by this pipeline from 16 photos by [Piero Toffanin](https://github.com/pierotofy/dataset_banana) (MIT).</sub>
 
-Python 3.13, FFmpeg, Blender, and Homebrew are used on the development machine. The pinned PyCOLMAP and Open3D wheels are CPU compatible.
+## Results
+
+Measured on an Apple Silicon Mac with 16 GB of memory, using the CPU for reconstruction.
+
+| Input | Photos placed | Fit error (mean) | Dense points | Mesh faces | Time | Peak memory |
+|---|---|---|---|---|---|---|
+| [Bananas](docs/results/bananas.json), 16 photos | 15 of 16 | 0.50 px | 2,075,498 | 255,215 | 2 min 41 s | 4.4 GB |
+| [Desk, TUM fr1/xyz](docs/results/tum-fr1-xyz.json), 120 video frames | 105 of 105 kept\* | 0.97 px | 34,525 | 63,245 | 1 min 22 s | 0.9 GB |
+| [Woodland from the air](docs/results/aerial-forest.json), 40 photos | 26 of 40 | 0.91 px | 422,171 | 54,766 | 3 min 0 s | 5.2 GB |
+
+\* 15 near-duplicate frames were removed first. This run used earlier, lighter settings, so its point count and time are not comparable with the others.
+
+All three models loaded in MuJoCo and completed 500 physics steps with a test ball touching the model.
+
+**What these numbers do not show:** fit error says how well the matched points agree with the photos, not how accurate the model is in the real world. No model has been compared with real measurements yet. The woodland run is the weakest result: 14 of its 40 photos could not be placed.
+
+## How it works
+
+| Step | What happens | Tools |
+|---|---|---|
+| 1. Check the input | Finds broken, blurry and near-duplicate images, and picks the sharpest video frames | OpenCV, FFmpeg |
+| 2. Find the cameras | Matches photos and solves camera positions and lens values (structure from motion) | COLMAP |
+| 3. Measure the surface | Compares overlapping photos to get dense 3D points (multi-view stereo) | OpenMVS |
+| 4. Build the mesh | Cleans the points, finds the ground, crops to the object, and wraps a surface | Open3D |
+| 5. Add the photos | Projects the original photos onto the mesh | NumPy, OpenCV |
+| 6. Prepare for physics | Exports the mesh and splits it into convex collision shapes | Blender, CoACD |
+| 7. Test the physics | Drops a test ball and checks the simulation stays stable | MuJoCo |
+
+If dense reconstruction is unavailable or fails, the run continues with the sparse points and says so.
+
+## The website
+
+![The Real2Sim website home page, with a city at night behind the headline "Turn photos into places you can simulate"](docs/images/website-home.jpg)
+
+A React and Three.js site on top of a FastAPI backend. Upload photos or video, orbit the finished model, switch between mesh, points, collision shapes and cameras, run the physics live, and download every report. <sub>Background footage: [SK Movies & Photos on Pexels](https://www.pexels.com/video/time-lapse-of-dubai-at-night-11284796/).</sub>
+
+## Detection and segmentation
+
+These experiments are separate from the 3D pipeline.
+
+- **Trained from scratch:** a small U-Net (386,497 parameters) on 256 Oxford-IIIT Pet images, tested on 128 others. It reached 0.68 precision and recall and 0.60 mAP at IoU 0.50, and 0.48 mean mask IoU. This is a small learning experiment, not a competitive model. [Full report](docs/results/oxford-pet.json)
+- **Drone images:** the website can detect vehicles and people in one aerial image with an existing YOLOv9-t model. I did not train that model, and its accuracy has not been measured here.
+
+<!-- Drone-image detector results: add them here when that experiment is finished. -->
+
+## A failure and its fix: the laptop that fell over
+
+**Problem:** a scan of an open laptop came out lying on its back. The code took the largest flat surface as the ground, and that surface was the screen.
+
+**Fix:** a surface now counts as ground only if the cameras are above it and it does not contradict the way they were held. Otherwise the next largest surface is tried.
+
+The code is in [`geometry.py`](backend/real2sim/geometry.py). More failure notes are in the [implementation audit](docs/implementation-audit.md).
+
+## Known limits
+
+- Models have no real-world size unless a known distance and its two end points are supplied.
+- Shiny, transparent and plain surfaces leave holes. Areas no photo saw stay open.
+- Collision shapes are approximate, and a passed physics check means the simulation was stable, not realistic.
+- It has been developed and run only on an Apple Silicon Mac.
+
+## Run it
+
+You need Python 3.13, Node.js, FFmpeg and Blender. OpenMVS is optional and adds dense points and photo texture.
 
 ```bash
 brew install ffmpeg libusb
 brew install --cask blender
 python3 -m venv backend/.venv
-backend/.venv/bin/python -m pip install --upgrade pip
 backend/.venv/bin/python -m pip install -r backend/requirements.txt
+
+# One command, from photos to a simulation-ready model
+backend/.venv/bin/python -m backend.cli process --input path/to/photos
 ```
 
-Open3D’s macOS wheel links to Homebrew `libusb`. The pinned NumPy 2.2.6 satisfies both OpenCV and Open3D. Blender is found on `PATH` or in the standard macOS application directories.
-
-## Process images or video
+To use the website, start these in two terminals and open the address the second one prints:
 
 ```bash
-backend/.venv/bin/python -m backend.cli process --input path/to/images
-backend/.venv/bin/python -m backend.cli process --input path/to/capture.zip
-backend/.venv/bin/python -m backend.cli process --input path/to/capture.mp4 \
-  --config backend/configs/default.json
+backend/.venv/bin/python -m backend.cli serve
 ```
-
-A video is split into equal time slots, about one per second with at least 40 for short clips and at most 120 across the whole video, and the sharpest frame of each slot is used. Supported image formats are JPG/JPEG, PNG and TIFF. A directory or ZIP can contain images and optional `camera_calibration.json`.
-
-Example calibration file for a COLMAP `PINHOLE` model:
-
-```json
-{
-  "camera_model": "PINHOLE",
-  "image_width": 1920,
-  "image_height": 1080,
-  "params": [1400.0, 1400.0, 960.0, 540.0]
-}
-```
-
-For metric scale, supply a distance and two XYZ points in reconstructed SfM coordinates:
 
 ```bash
-backend/.venv/bin/python -m backend.cli process --input data/sample/my-capture \
-  --known-distance-m 5.0 --scale-reference-points X1 Y1 Z1 X2 Y2 Z2
+cd frontend && npm ci && npm run dev
 ```
 
-Supplying only a distance is insufficient to determine which reconstructed points it refers to; that run remains normalized and uncalibrated.
-
-## Reproducible sample run
-
-The sample uses the real TUM RGB-D `fr1/xyz` RGB stream (CC BY 4.0). It is a small indoor handheld camera sequence, not drone imagery. The helper downloads the official 427 MB archive, selects 120 evenly spaced frames for sufficient temporal overlap, and writes the official RGB focal lengths and principal point using a pinhole model. TUM documents that OpenNI applies the factory calibration while undistorting the image stream, so raw distortion coefficients are not applied twice.
+Run the 48 automated tests:
 
 ```bash
-backend/.venv/bin/python backend/scripts/prepare_tum_sample.py
-backend/.venv/bin/python -m backend.cli process --input data/sample/tum-fr1-xyz
-```
-
-Data is stored outside Git under ignored `data/sample/`. Sources and attribution are listed in [Dataset sources](docs/dataset-sources.md).
-
-The recorded dense TUM run registered all 105 unique images, produced 34,525 OpenMVS points and a mesh with 32,086 vertices and 63,245 faces, and completed 500 MuJoCo steps in 82.44 seconds. It used normalized, uncalibrated scale; those observations do not establish reconstruction accuracy. The full metrics and failure analysis are in [the implementation audit](docs/implementation-audit.md).
-
-## API
-
-```bash
-backend/.venv/bin/python -m backend.cli serve --host 127.0.0.1 --port 8000
-```
-
-- `GET /api/health`
-- `POST /api/jobs` (multipart `files` field; accepts images, ZIP or video)
-- `POST /api/jobs/{job_id}/run` (optional JSON pipeline config)
-- `GET /api/jobs/{job_id}`
-- `GET /api/jobs/{job_id}/logs`
-- `GET /api/jobs/{job_id}/artifacts`
-- `GET /api/jobs/{job_id}/artifacts/{path}`
-- `POST /api/jobs/{job_id}/simulate`
-- `GET /api/dashboard`, `GET /api/config/default`, `GET /api/runs/{run_id}`, and run artifact/log routes for dashboard inspection.
-- `POST /api/runs/{run_id}/simulate` to write a separate validation report, plus in-memory live MuJoCo session routes under `/api/runs/{run_id}/simulation/live/`.
-- `GET /api/experiments/drone-inference/latest` and `POST /api/experiments/drone-inference` for the existing checkpoint's inference workflow.
-
-The API stores jobs and artifacts locally in SQLite and `data/outputs/{job_id}/`. It does not expose arbitrary filesystem paths. Dashboard discovery reads existing run manifests; it does not create project records. Live simulation state stays in memory and does not overwrite saved validation reports.
-
-## Dashboard frontend
-
-The React dashboard is in `frontend/`. It reads actual backend manifests and artifacts, shows dependency probes, and provides upload, inference, run inspection, and live MuJoCo controls. Run the API and frontend in separate terminals:
-
-```bash
-# Terminal 1
-backend/.venv/bin/python -m backend.cli serve --host 127.0.0.1 --port 8000
-
-# Terminal 2
-cd frontend
-npm ci
-npm run dev
-```
-
-Open the local Vite URL printed by `npm run dev`. The frontend proxies `/api` to `127.0.0.1:8000`. To create a production bundle, run `npm run build` in `frontend/`; Vite writes it to `frontend/dist/`.
-
-## Outputs
-
-Each run keeps source inputs, sampled video frames, processed images, the COLMAP database and sparse model, reports, normalized cloud, raw and cleaned mesh, Blender project, convex collision assets, MJCF, logs and manifest. Important reports are:
-
-- `reports/input_report.json`: integrity, dimensions, EXIF, blur, duplicate and annotation checks.
-- `reconstruction/reconstruction_report.json`: camera models/poses, registration statistics and reprojection errors.
-- `pointcloud/pointcloud_report.json`, `mesh/mesh_report.json`, `blender/blender_report.json`, and `blender/collision/collision_report.json`.
-- `reports/simulation_report.json`: MuJoCo model load time, physics steps, finite state and probe contacts.
-- `manifest.json`: configuration, input ID, versions, stage timing and sampled process-tree peak RSS, metrics, warnings, errors and relative artifacts.
-- `reports/summary.md`: human-readable run summary, including failed stage and reasons for unsuccessful runs. Process-tree RSS is sampled every 100 ms, so shorter peaks can be missed.
-
-To rerun the MuJoCo validation stage without reconstructing images:
-
-```bash
-backend/.venv/bin/python -m backend.cli simulate JOB_ID --steps 500
-```
-
-## Optional dense reconstruction with OpenMVS
-
-The default config turns dense reconstruction on and uses the binaries in `data/tooling/openmvs/bin` when they are present. Otherwise install the [OpenMVS release](https://github.com/cdcseacave/openMVS/releases) for your platform, then put `InterfaceCOLMAP` and `DensifyPointCloud` on `PATH` or set `openmvs_bin_dir` to the directory containing them. The `dense_*` settings in `backend/configs/default.json` bound image resolution, iterations, view count, threads and the free memory required for CPU runs. Override them in a versioned copy of that JSON, for example for a lighter run:
-
-```json
-{
-  "dense_reconstruction": true,
-  "openmvs_bin_dir": "/path/to/OpenMVS/bin",
-  "dense_resolution_level": 1,
-  "dense_min_resolution": 320,
-  "dense_max_resolution": 640,
-  "dense_iterations": 2,
-  "dense_geometric_iterations": 0,
-  "dense_number_views": 5,
-  "dense_number_views_fuse": 2,
-  "openmvs_max_threads": 8
-}
-```
-
-The report records whether dense MVS ran, which engine ran it, its point count, duration and resource measurements. A missing executable, too little free memory or an execution error is recorded as a skipped stage with a reason, and the run continues with the sparse cloud.
-
-## Separate CV experiment
-
-```bash
-backend/.venv/bin/python -m pip install -r backend/requirements-vision.txt
-backend/.venv/bin/python -m backend.vision_experiment.experiment train-evaluate
-```
-
-This downloads the licensed Oxford-IIIT Pet data (about 800 MB), trains a small U-Net from scratch on a deterministic subset, and writes actual detection/segmentation evaluation results and a versioned checkpoint to ignored `data/experiments/oxford-pet/`. Details and limitations are in `backend/vision_experiment/README.md`.
-
-## Tests
-
-```bash
-backend/.venv/bin/python -m pip install 'pytest==9.0.2' 'httpx==0.28.1'
+backend/.venv/bin/python -m pip install -r backend/requirements-vision.txt 'pytest==9.0.2' 'httpx==0.28.1'
 backend/.venv/bin/python -m pytest
 ```
 
-The tests cover image and archive validation, annotation validation, scale transforms, ground-alignment numerics, collision assets, MJCF resolution and a headless MuJoCo physics step. Run the sample command above for a real image-to-MuJoCo integration check.
+## More
+
+- [Setup and usage](docs/usage.md): all commands, calibration, OpenMVS, API and output files
+- [Implementation audit](docs/implementation-audit.md): versions, measurements and failure analysis
+- [Vision experiment](backend/vision_experiment/README.md): training setup and limits
+- [Data and image sources](docs/dataset-sources.md): licences and credits

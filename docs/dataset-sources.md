@@ -9,6 +9,13 @@
 - Attribution: J. Sturm, N. Engelhard, F. Endres, W. Burgard and D. Cremers, “A Benchmark for the Evaluation of RGB-D SLAM Systems,” IROS 2012.
 - The sample supplies the official Freiburg 1 RGB focal lengths and principal point as a `PINHOLE` calibration. TUM documents that the OpenNI driver applies its factory calibration when undistorting the image stream; the sample therefore does not apply the raw radial coefficients a second time. See the [official camera calibration notes](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats).
 
+## Banana photos on the front page
+
+- Dataset: [dataset_banana](https://github.com/pierotofy/dataset_banana) by Piero Toffanin, 16 photos.
+- License: MIT. The notice is kept in `docs/images/bananas-LICENSE.txt`.
+- `docs/images/bananas-stages.jpg` shows one of the photos and three views of the model this project built from them. The photos themselves are not in this repository.
+- `docs/images/website-home.jpg` is a screenshot of this project's website. Its background is the Dubai clip listed under Website assets.
+
 ## Separate 2D vision experiment
 
 - Dataset: Oxford-IIIT Pet, official train/test split and trimap annotations.

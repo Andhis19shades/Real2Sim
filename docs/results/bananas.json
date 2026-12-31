@@ -1,0 +1,152 @@
+{
+  "input": "16 photos from github.com/pierotofy/dataset_banana (MIT)",
+  "images_examined": 16,
+  "images_usable": 16,
+  "duration_s": 161.03,
+  "peak_process_tree_rss_mb": 4401.984375,
+  "metrics": {
+    "collision_component_count": 23,
+    "dense_engine": "OpenMVS CPU multi-view stereo",
+    "dense_point_count": 2075498,
+    "max_probe_contact_force_n": 74.3735301346172,
+    "mesh_faces": 255215,
+    "mesh_vertices": 128224,
+    "mujoco_load_seconds": 0.020738125007483177,
+    "probe_contact_steps": 395,
+    "processed_point_count": 120093,
+    "registered_images": 15,
+    "registration_rate": 0.9375,
+    "reprojection_error_px": {
+      "mean": 0.49972834902946023,
+      "median": 0.4175356277068777,
+      "sample_count": 6788
+    },
+    "simulation_steps": 500,
+    "sparse_point_count": 6788
+  },
+  "stages": [
+    {
+      "name": "input_validation_and_preprocessing",
+      "status": "succeeded",
+      "duration_s": 1.83
+    },
+    {
+      "name": "camera_registration_and_sparse_sfm",
+      "status": "succeeded",
+      "duration_s": 113.86
+    },
+    {
+      "name": "dense_mvs",
+      "status": "succeeded",
+      "duration_s": 74.48
+    },
+    {
+      "name": "point_cloud_processing",
+      "status": "succeeded",
+      "duration_s": 1.59
+    },
+    {
+      "name": "mesh_reconstruction_and_cleanup",
+      "status": "succeeded",
+      "duration_s": 13.9
+    },
+    {
+      "name": "photo_texturing",
+      "status": "succeeded",
+      "duration_s": 7.31
+    },
+    {
+      "name": "coordinate_and_scale_normalization",
+      "status": "succeeded",
+      "duration_s": 2.59
+    },
+    {
+      "name": "blender_headless_geometry_processing",
+      "status": "succeeded",
+      "duration_s": 4.35
+    },
+    {
+      "name": "collision_geometry_generation",
+      "status": "succeeded",
+      "duration_s": 14.33
+    },
+    {
+      "name": "mjcf_generation_and_load",
+      "status": "succeeded",
+      "duration_s": 0.72
+    },
+    {
+      "name": "mujoco_physics_validation",
+      "status": "succeeded",
+      "duration_s": 0.05
+    }
+  ],
+  "warnings": [
+    "Scale is normalized and is not a metric measurement."
+  ],
+  "configuration": {
+    "align_ground_plane": true,
+    "blur_threshold": 30.0,
+    "crop_to_subject": true,
+    "dense_geometric_iterations": 2,
+    "dense_iterations": 3,
+    "dense_max_resolution": 1000,
+    "dense_min_available_memory_gb": 2.5,
+    "dense_min_resolution": 320,
+    "dense_number_views": 6,
+    "dense_number_views_fuse": 2,
+    "dense_reconstruction": true,
+    "dense_resolution_level": 0,
+    "extra": {},
+    "known_distance_m": null,
+    "max_frames": 120,
+    "max_image_dimension": 2400,
+    "max_points": 200000,
+    "max_video_fps": 1.0,
+    "mesh_max_faces": 350000,
+    "mesh_max_points": 12000,
+    "min_height": 240,
+    "min_width": 320,
+    "near_duplicate_hamming_distance": 4,
+    "normalized_extent": 1.0,
+    "openmvs_max_threads": 4,
+    "poisson_depth": 8,
+    "random_seed": 1729,
+    "require_blender": true,
+    "scale_reference_points": null,
+    "schema_version": 1,
+    "sfm_max_threads": 4,
+    "simulation_steps": 500,
+    "simulation_timestep": 0.002,
+    "source_notes": null,
+    "texture_image_size": 2000,
+    "texture_max_size": 4096,
+    "texture_mesh": true,
+    "voxel_size": 0.01
+  },
+  "software_versions": {
+    "PIL": "12.0.0",
+    "blender": "Blender 5.3.1",
+    "blender_path": "/opt/homebrew/bin/blender",
+    "coacd": "1.0.14",
+    "colmap": null,
+    "colmap_path": null,
+    "cv2": "4.12.0.88",
+    "fastapi": "0.128.0",
+    "ffmpeg": "ffmpeg version 9.0.1 Copyright (c) 2000-2026 the FFmpeg developers",
+    "ffmpeg_path": "/opt/homebrew/bin/ffmpeg",
+    "ffprobe": "ffprobe version 9.0.1 Copyright (c) 2007-2026 the FFmpeg developers",
+    "ffprobe_path": "/opt/homebrew/bin/ffprobe",
+    "mujoco": "4.1.0",
+    "multipart": "0.0.20",
+    "numpy": "2.2.6",
+    "open3d": "0.20.0",
+    "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
+    "psutil": "7.1.3",
+    "pycolmap": "3.13.0",
+    "pydantic": "2.12.5",
+    "python": "3.13.5",
+    "torch": "2.13.0",
+    "uvicorn": "0.40.0"
+  }
+}

@@ -1,0 +1,140 @@
+{
+  "input": "120 frames sampled from TUM RGB-D fr1/xyz (CC BY 4.0)",
+  "images_examined": 120,
+  "images_usable": 105,
+  "duration_s": 82.44,
+  "peak_process_tree_rss_mb": 898.453125,
+  "metrics": {
+    "collision_component_count": 32,
+    "dense_engine": "OpenMVS CPU multi-view stereo",
+    "dense_point_count": 34525,
+    "max_probe_contact_force_n": 87.67479150217619,
+    "mesh_faces": 63245,
+    "mesh_vertices": 32086,
+    "mujoco_load_seconds": 0.004888667004706804,
+    "probe_contact_steps": 290,
+    "processed_point_count": 33732,
+    "registered_images": 105,
+    "registration_rate": 1.0,
+    "reprojection_error_px": {
+      "mean": 0.9677113771637809,
+      "median": 0.8870704690707412,
+      "sample_count": 12383
+    },
+    "simulation_steps": 500,
+    "sparse_point_count": 12383
+  },
+  "stages": [
+    {
+      "name": "input_validation_and_preprocessing",
+      "status": "succeeded",
+      "duration_s": 3.53
+    },
+    {
+      "name": "camera_registration_and_sparse_sfm",
+      "status": "succeeded",
+      "duration_s": 60.63
+    },
+    {
+      "name": "dense_mvs",
+      "status": "succeeded",
+      "duration_s": 17.42
+    },
+    {
+      "name": "point_cloud_processing",
+      "status": "succeeded",
+      "duration_s": 0.55
+    },
+    {
+      "name": "mesh_reconstruction_and_cleanup",
+      "status": "succeeded",
+      "duration_s": 1.05
+    },
+    {
+      "name": "coordinate_and_scale_normalization",
+      "status": "succeeded",
+      "duration_s": 0.2
+    },
+    {
+      "name": "blender_headless_geometry_processing",
+      "status": "succeeded",
+      "duration_s": 1.82
+    },
+    {
+      "name": "collision_geometry_generation",
+      "status": "succeeded",
+      "duration_s": 14.45
+    },
+    {
+      "name": "mjcf_generation_and_load",
+      "status": "succeeded",
+      "duration_s": 0.18
+    },
+    {
+      "name": "mujoco_physics_validation",
+      "status": "succeeded",
+      "duration_s": 0.02
+    }
+  ],
+  "warnings": [
+    "Scale is normalized and is not a metric measurement."
+  ],
+  "configuration": {
+    "align_ground_plane": true,
+    "blur_threshold": 30.0,
+    "dense_geometric_iterations": 0,
+    "dense_iterations": 2,
+    "dense_max_resolution": 640,
+    "dense_min_resolution": 320,
+    "dense_number_views": 5,
+    "dense_number_views_fuse": 2,
+    "dense_reconstruction": true,
+    "dense_resolution_level": 1,
+    "extra": {},
+    "known_distance_m": null,
+    "max_frames": 120,
+    "max_image_dimension": 2400,
+    "max_points": 200000,
+    "max_video_fps": 1.0,
+    "mesh_max_points": 12000,
+    "min_height": 240,
+    "min_width": 320,
+    "near_duplicate_hamming_distance": 4,
+    "normalized_extent": 1.0,
+    "openmvs_max_threads": 8,
+    "poisson_depth": 8,
+    "random_seed": 1729,
+    "require_blender": true,
+    "scale_reference_points": null,
+    "schema_version": 1,
+    "simulation_steps": 500,
+    "simulation_timestep": 0.002,
+    "source_notes": null,
+    "voxel_size": 0.01
+  },
+  "software_versions": {
+    "PIL": "12.0.0",
+    "blender": "Blender 5.3.1",
+    "blender_path": "/opt/homebrew/bin/blender",
+    "coacd": "1.0.14",
+    "colmap": null,
+    "colmap_path": null,
+    "cv2": "4.12.0.88",
+    "fastapi": "0.128.0",
+    "ffmpeg": "ffmpeg version 9.0.1 Copyright (c) 2000-2026 the FFmpeg developers",
+    "ffmpeg_path": "/opt/homebrew/bin/ffmpeg",
+    "ffprobe": "ffprobe version 9.0.1 Copyright (c) 2007-2026 the FFmpeg developers",
+    "ffprobe_path": "/opt/homebrew/bin/ffprobe",
+    "mujoco": "4.1.0",
+    "multipart": "0.0.20",
+    "numpy": "2.2.6",
+    "open3d": "0.20.0",
+    "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
+    "psutil": "7.1.3",
+    "pycolmap": "3.13.0",
+    "pydantic": "2.12.5",
+    "python": "3.13.5",
+    "torch": "2.13.0",
+    "uvicorn": "0.40.0"
+  }
+}
