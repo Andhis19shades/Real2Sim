@@ -1,0 +1,23 @@
+# Dataset sources and license notes
+
+## Real-image reconstruction sample
+
+- Dataset: TUM RGB-D Benchmark, `rgbd_dataset_freiburg1_xyz` sequence.
+- Official source: <https://cvg.cit.tum.de/data/datasets/rgbd-dataset/download>
+- License: CC BY 4.0, as stated by the TUM RGB-D benchmark.
+- The helper selects 120 RGB frames spaced across the sequence and stores only those frames plus the documented Freiburg 1 RGB intrinsics. The complete 427 MB archive is kept under ignored `data/sample/downloads/`; the selected sample is also ignored.
+- Attribution: J. Sturm, N. Engelhard, F. Endres, W. Burgard and D. Cremers, “A Benchmark for the Evaluation of RGB-D SLAM Systems,” IROS 2012.
+- The sample supplies the official Freiburg 1 RGB focal lengths and principal point as a `PINHOLE` calibration. TUM documents that the OpenNI driver applies its factory calibration when undistorting the image stream; the sample therefore does not apply the raw radial coefficients a second time. See the [official camera calibration notes](https://cvg.cit.tum.de/data/datasets/rgbd-dataset/file_formats).
+
+## Separate 2D vision experiment
+
+- Dataset: Oxford-IIIT Pet, official train/test split and trimap annotations.
+- Official source and license: <https://www.robots.ox.ac.uk/~vgg/data/pets/> (CC BY-SA 4.0).
+- Citation: O. M. Parkhi, A. Vedaldi, A. Zisserman and C. V. Jawahar, “Cats and Dogs,” CVPR 2012.
+- A deterministic 256/128 subset is used by the default experiment; the resulting split IDs, dataset identifier and model metrics are stored with the checkpoint/report. Selected image/trimap pairs are integrity-checked before training.
+
+## Website assets
+
+- `capture.jpg`, `points.jpg`, `surface.jpg`, `physics.jpg`, `city.jpg` and `stone.jpg` in `frontend/src/assets/scene/` are renders of the project's own 3D scenes. The committed `hero.jpg` is a copy of `city.jpg`.
+- Geologica font: SIL Open Font License 1.1, see `frontend/src/assets/geologica-LICENSE.txt`.
+- The night footage used on the home page (`dubai-night.mp4`, and a still from it) is not in the repository because its source and licence are not recorded. The site builds and runs without it.

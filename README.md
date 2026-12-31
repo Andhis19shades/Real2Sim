@@ -1,106 +1,168 @@
 # Real2Sim
 
-**A modular Real-to-Simulation pipeline that turns real-world observations into simulation-ready 3D environments.**
+Real2Sim turns a folder or ZIP of real photographs, or a short MP4/MOV, into a sparse photogrammetric reconstruction, normalized visual and collision meshes, and a MuJoCo model. Each run records input validation, camera registration, configuration, dependency versions, stage timings, metrics, warnings, failures and artifact paths.
 
-Real2Sim is a collaborative project to connect computer vision, 3D reconstruction, physics simulation, and application-level orchestration in one reproducible workflow.
+The backend is implemented under `backend/`. The initial scaffold and module contracts remain under `docs/` and `modules/`.
 
-The goal is not to run a collection of disconnected tools. Each stage must produce a documented output that the next stage can consume, while the integration layer coordinates the complete workflow.
+## Current implementation and limitations
 
-> **Project status:** Repository foundation and architecture are being established. The module folders currently contain implementation briefs, not finished integrations. Tool choices and interfaces should be treated as the initial project plan until confirmed by the team.
+- CPU PyCOLMAP runs SIFT feature extraction, exhaustive matching and incremental SfM. Camera intrinsics and extrinsics, registration rate and point reprojection errors are recorded.
+- Open3D filters the sparse or dense reconstructed cloud and builds a Poisson mesh from at most 12,000 deterministic farthest-point samples (60,000 for a dense cloud). The full processed cloud remains available. Photogrammetric points do not guarantee complete surface coverage, so the mesh is reported as a rough envelope.
+- An optional `camera_calibration.json` provides known camera intrinsics. Metric scale requires both `known_distance_m` and two 3D reference points expressed in SfM coordinates. Otherwise the output is normalized and marked uncalibrated.
+- Blender runs headlessly and saves a `.blend` project and OBJ. CoACD creates convex collision pieces. The generated MJCF is loaded by MuJoCo and tested with a dynamic probe.
+- The default PyCOLMAP wheel is CPU-only, so its CUDA/HIP Patch-Match Stereo path is unavailable on this Mac. An optional CPU OpenMVS path imports the COLMAP sparse model and runs multi-view stereo when `InterfaceCOLMAP` and `DensifyPointCloud` are installed. Photos with lens distortion are undistorted before OpenMVS reads them. Dense reconstruction is on by default; when OpenMVS is missing, memory is short or the step fails, the run continues with the sparse points and shows a warning. Sparse points are never labeled dense.
+- When the camera poses show that the photos circle one object, the cloud, mesh and collision geometry are cropped to that object with a margin, growing the crop until everything that stands on the ground and connects to the middle fits. The full cloud is kept in `pointcloud/`. When the evidence is weak, the whole scene is reconstructed and the run shows a warning.
+- The ground is the largest plane that has the cameras above it and does not contradict the direction they were held in, so a screen or wall is not mistaken for it.
+- For dense runs, the photos are projected onto the mesh (`mesh/textured_mesh.ply` and `mesh/texture.jpg`), and the website shows that by default. If texturing fails, the run continues with vertex colours and a warning. Surfaces no photo measured stay open; the back of a one-sided surface is drawn plain. Surfaces that several photos see only from behind are wrong matches, so they are left out of the textured mesh (they remain in `raw_mesh.ply` and in the collision geometry).
+- The backend does not infer ground truth, metric accuracy, or realistic collision geometry from successful file generation. Read per-run reports and warnings.
+- The separate labeled-data vision experiment lives in `backend/vision_experiment/` and is not on the primary reconstruction path.
 
-## Pipeline at a glance
+## Install on Apple Silicon macOS
 
-```mermaid
-flowchart LR
-    A["Real-world input\nImages / Video / Sensor data"] --> B["Capture & Ingestion"]
-    B --> C["OpenCV Perception\nDetection / Geometry / Metadata"]
-    C --> D["Blender Reconstruction\n3D Assets / Scene"]
-    D --> E["MuJoCo Simulation\nPhysics / Contacts / Motion"]
-    E --> F["Validation\nReal vs Sim"]
-    F --> G["Unified Integration\nOne repeatable workflow"]
-    G -. "feedback & revised parameters" .-> C
-    G -. "asset updates" .-> D
+Python 3.13, FFmpeg, Blender, and Homebrew are used on the development machine. The pinned PyCOLMAP and Open3D wheels are CPU compatible.
+
+```bash
+brew install ffmpeg libusb
+brew install --cask blender
+python3 -m venv backend/.venv
+backend/.venv/bin/python -m pip install --upgrade pip
+backend/.venv/bin/python -m pip install -r backend/requirements.txt
 ```
 
-## Planned modules
+Open3D’s macOS wheel links to Homebrew `libusb`. The pinned NumPy 2.2.6 satisfies both OpenCV and Open3D. Blender is found on `PATH` or in the standard macOS application directories.
 
-| Module | Responsibility | Main output |
-|---|---|---|
-| Real-world capture | Ingest source images, video, calibration, and metadata | Versioned input package |
-| OpenCV perception | Extract image-space observations and scene measurements | Structured perception results |
-| Blender reconstruction | Create, clean, and export 3D assets and scene geometry | Versioned 3D asset package |
-| MuJoCo simulation | Assemble simulation scenes and run physics experiments | Simulation results and logs |
-| Validation | Compare simulated observations against reference data | Metrics and evaluation report |
-| Pipeline integration | Connect stages, manage configuration, and expose one entry point | End-to-end pipeline run |
+## Process images or video
 
-Each module has its own brief under `modules/`. Shared formats and conventions belong under `shared/` and `docs/`.
-
-## Repository layout
-
-```text
-Real2Sim/
-├── .github/
-│   └── pull_request_template.md
-├── docs/
-│   ├── architecture.md
-│   ├── data-contracts.md
-│   └── roadmap.md
-├── modules/
-│   ├── real-world-capture/
-│   ├── opencv-perception/
-│   ├── blender-reconstruction/
-│   ├── mujoco-simulation/
-│   ├── pipeline-integration/
-│   └── validation/
-├── shared/
-│   └── schemas/
-├── tests/
-├── CONTRIBUTING.md
-├── .gitignore
-└── README.md
+```bash
+backend/.venv/bin/python -m backend.cli process --input path/to/images
+backend/.venv/bin/python -m backend.cli process --input path/to/capture.zip
+backend/.venv/bin/python -m backend.cli process --input path/to/capture.mp4 \
+  --config backend/configs/default.json
 ```
 
-## Integration principle
+A video is split into equal time slots, about one per second with at least 40 for short clips and at most 120 across the whole video, and the sharpest frame of each slot is used. Supported image formats are JPG/JPEG, PNG and TIFF. A directory or ZIP can contain images and optional `camera_calibration.json`.
 
-**Modules communicate through files and documented contracts, not by depending on each other's internal code.**
+Example calibration file for a COLMAP `PINHOLE` model:
 
-For example:
-1. Capture stores source data and camera metadata in a run-specific input directory.
-2. OpenCV reads that package and writes structured observations.
-3. Blender consumes the observations and produces versioned geometry/assets.
-4. MuJoCo consumes the exported assets and a simulation configuration.
-5. Validation evaluates the results and stores metrics.
-6. The integration layer runs the stages in order, records each stage's status, and reports failures clearly.
+```json
+{
+  "camera_model": "PINHOLE",
+  "image_width": 1920,
+  "image_height": 1080,
+  "params": [1400.0, 1400.0, 960.0, 540.0]
+}
+```
 
-The exact file formats and APIs will be finalized in [the data contracts](docs/data-contracts.md). Do not assume that a module's output is ready for the next stage until its contract and validation checks are in place.
+For metric scale, supply a distance and two XYZ points in reconstructed SfM coordinates:
 
-## Getting started
+```bash
+backend/.venv/bin/python -m backend.cli process --input data/sample/my-capture \
+  --known-distance-m 5.0 --scale-reference-points X1 Y1 Z1 X2 Y2 Z2
+```
 
-This repository currently contains architecture and collaboration documentation; it does **not** yet contain a runnable end-to-end application.
+Supplying only a distance is insufficient to determine which reconstructed points it refers to; that run remains normalized and uncalibrated.
 
-1. Read [the architecture](docs/architecture.md).
-2. Read [the data contracts](docs/data-contracts.md).
-3. Open the README inside the module you are contributing to.
-4. Follow [CONTRIBUTING.md](CONTRIBUTING.md) to create a feature branch and submit a pull request.
+## Reproducible sample run
 
-No single Python environment, package manager, Blender version, or MuJoCo version has been mandated yet. Each module must document its actual dependencies before implementation is merged.
+The sample uses the real TUM RGB-D `fr1/xyz` RGB stream (CC BY 4.0). It is a small indoor handheld camera sequence, not drone imagery. The helper downloads the official 427 MB archive, selects 120 evenly spaced frames for sufficient temporal overlap, and writes the official RGB focal lengths and principal point using a pinhole model. TUM documents that OpenNI applies the factory calibration while undistorting the image stream, so raw distortion coefficients are not applied twice.
 
-## Team working rules
+```bash
+backend/.venv/bin/python backend/scripts/prepare_tum_sample.py
+backend/.venv/bin/python -m backend.cli process --input data/sample/tum-fr1-xyz
+```
 
-- Keep module code isolated and expose stable inputs and outputs.
-- Put shared schemas, coordinate conventions, units, and configuration decisions in `docs/`.
-- Never commit API keys, credentials, private source data, generated caches, or machine-specific paths.
-- Keep large datasets, model weights, renders, and binary assets out of normal Git history. Use an approved external storage location or Git LFS when needed.
-- Include a small reproducible example and tests with each module where practical.
-- Merge through pull requests; do not silently change another module's contract.
+Data is stored outside Git under ignored `data/sample/`. Sources and attribution are listed in [Dataset sources](docs/dataset-sources.md).
 
-## Roadmap
+The recorded dense TUM run registered all 105 unique images, produced 34,525 OpenMVS points and a mesh with 32,086 vertices and 63,245 faces, and completed 500 MuJoCo steps in 82.44 seconds. It used normalized, uncalibrated scale; those observations do not establish reconstruction accuracy. The full metrics and failure analysis are in [the implementation audit](docs/implementation-audit.md).
 
-See [docs/roadmap.md](docs/roadmap.md) for the staged implementation plan.
+## API
 
-## Current limitations
+```bash
+backend/.venv/bin/python -m backend.cli serve --host 127.0.0.1 --port 8000
+```
 
-- The pipeline is not yet runnable end to end.
-- The module READMEs describe intended responsibilities and handoffs.
-- Shared schemas are proposals and must be agreed on before they are treated as stable.
-- No performance, reconstruction-accuracy, or simulation-fidelity claims are made at this stage.
+- `GET /api/health`
+- `POST /api/jobs` (multipart `files` field; accepts images, ZIP or video)
+- `POST /api/jobs/{job_id}/run` (optional JSON pipeline config)
+- `GET /api/jobs/{job_id}`
+- `GET /api/jobs/{job_id}/logs`
+- `GET /api/jobs/{job_id}/artifacts`
+- `GET /api/jobs/{job_id}/artifacts/{path}`
+- `POST /api/jobs/{job_id}/simulate`
+- `GET /api/dashboard`, `GET /api/config/default`, `GET /api/runs/{run_id}`, and run artifact/log routes for dashboard inspection.
+- `POST /api/runs/{run_id}/simulate` to write a separate validation report, plus in-memory live MuJoCo session routes under `/api/runs/{run_id}/simulation/live/`.
+- `GET /api/experiments/drone-inference/latest` and `POST /api/experiments/drone-inference` for the existing checkpoint's inference workflow.
+
+The API stores jobs and artifacts locally in SQLite and `data/outputs/{job_id}/`. It does not expose arbitrary filesystem paths. Dashboard discovery reads existing run manifests; it does not create project records. Live simulation state stays in memory and does not overwrite saved validation reports.
+
+## Dashboard frontend
+
+The React dashboard is in `frontend/`. It reads actual backend manifests and artifacts, shows dependency probes, and provides upload, inference, run inspection, and live MuJoCo controls. Run the API and frontend in separate terminals:
+
+```bash
+# Terminal 1
+backend/.venv/bin/python -m backend.cli serve --host 127.0.0.1 --port 8000
+
+# Terminal 2
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the local Vite URL printed by `npm run dev`. The frontend proxies `/api` to `127.0.0.1:8000`. To create a production bundle, run `npm run build` in `frontend/`; Vite writes it to `frontend/dist/`.
+
+## Outputs
+
+Each run keeps source inputs, sampled video frames, processed images, the COLMAP database and sparse model, reports, normalized cloud, raw and cleaned mesh, Blender project, convex collision assets, MJCF, logs and manifest. Important reports are:
+
+- `reports/input_report.json`: integrity, dimensions, EXIF, blur, duplicate and annotation checks.
+- `reconstruction/reconstruction_report.json`: camera models/poses, registration statistics and reprojection errors.
+- `pointcloud/pointcloud_report.json`, `mesh/mesh_report.json`, `blender/blender_report.json`, and `blender/collision/collision_report.json`.
+- `reports/simulation_report.json`: MuJoCo model load time, physics steps, finite state and probe contacts.
+- `manifest.json`: configuration, input ID, versions, stage timing and sampled process-tree peak RSS, metrics, warnings, errors and relative artifacts.
+- `reports/summary.md`: human-readable run summary, including failed stage and reasons for unsuccessful runs. Process-tree RSS is sampled every 100 ms, so shorter peaks can be missed.
+
+To rerun the MuJoCo validation stage without reconstructing images:
+
+```bash
+backend/.venv/bin/python -m backend.cli simulate JOB_ID --steps 500
+```
+
+## Optional dense reconstruction with OpenMVS
+
+The default config turns dense reconstruction on and uses the binaries in `data/tooling/openmvs/bin` when they are present. Otherwise install the [OpenMVS release](https://github.com/cdcseacave/openMVS/releases) for your platform, then put `InterfaceCOLMAP` and `DensifyPointCloud` on `PATH` or set `openmvs_bin_dir` to the directory containing them. The `dense_*` settings in `backend/configs/default.json` bound image resolution, iterations, view count, threads and the free memory required for CPU runs. Override them in a versioned copy of that JSON, for example for a lighter run:
+
+```json
+{
+  "dense_reconstruction": true,
+  "openmvs_bin_dir": "/path/to/OpenMVS/bin",
+  "dense_resolution_level": 1,
+  "dense_min_resolution": 320,
+  "dense_max_resolution": 640,
+  "dense_iterations": 2,
+  "dense_geometric_iterations": 0,
+  "dense_number_views": 5,
+  "dense_number_views_fuse": 2,
+  "openmvs_max_threads": 8
+}
+```
+
+The report records whether dense MVS ran, which engine ran it, its point count, duration and resource measurements. A missing executable, too little free memory or an execution error is recorded as a skipped stage with a reason, and the run continues with the sparse cloud.
+
+## Separate CV experiment
+
+```bash
+backend/.venv/bin/python -m pip install -r backend/requirements-vision.txt
+backend/.venv/bin/python -m backend.vision_experiment.experiment train-evaluate
+```
+
+This downloads the licensed Oxford-IIIT Pet data (about 800 MB), trains a small U-Net from scratch on a deterministic subset, and writes actual detection/segmentation evaluation results and a versioned checkpoint to ignored `data/experiments/oxford-pet/`. Details and limitations are in `backend/vision_experiment/README.md`.
+
+## Tests
+
+```bash
+backend/.venv/bin/python -m pip install 'pytest==9.0.2' 'httpx==0.28.1'
+backend/.venv/bin/python -m pytest
+```
+
+The tests cover image and archive validation, annotation validation, scale transforms, ground-alignment numerics, collision assets, MJCF resolution and a headless MuJoCo physics step. Run the sample command above for a real image-to-MuJoCo integration check.
