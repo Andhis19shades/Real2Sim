@@ -18,6 +18,6 @@
 
 ## Website assets
 
-- `capture.jpg`, `points.jpg`, `surface.jpg`, `physics.jpg`, `city.jpg` and `stone.jpg` in `frontend/src/assets/scene/` are renders of the project's own 3D scenes.
+- `capture.jpg`, `points.jpg`, `surface.jpg`, `physics.jpg` and `city.jpg` in `frontend/src/assets/scene/` are renders of the project's own 3D scenes.
 - Geologica font: SIL Open Font License 1.1, see `frontend/src/assets/geologica-LICENSE.txt`.
-- `dubai-night.mp4` is a slowed, looped edit of [Time-lapse of Dubai at night](https://www.pexels.com/video/time-lapse-of-dubai-at-night-11284796/) from Pexels, and `hero.jpg` is a frame from it. [Pexels licence](https://www.pexels.com/license/): free to use and modify. Do not sell unaltered copies or offer the clip on other stock platforms. The site also builds and runs without the video.
+- `dubai-night.mp4` is a slowed, looped edit of [Time-lapse of Dubai at night](https://www.pexels.com/video/time-lapse-of-dubai-at-night-11284796/) by SK Movies & Photos on Pexels (video 11284796), and `hero.jpg` is a cropped frame from it. [Pexels licence](https://www.pexels.com/license/): free to use and modify. Do not sell unaltered copies or offer the clip on other stock platforms. Any licence added to this repository does not cover these two files. The site also builds and runs without the video.
