@@ -15,7 +15,7 @@ const ARCGIS_KEY = import.meta.env.VITE_ARCGIS_KEY
 
 export type Place = { latitude: number; longitude: number; accuracy: number }
 type Point = { x: number; y: number }
-export type Building = { id: string; polygons: Point[][][]; bottom: number; top: number; known: boolean }
+export type Building = { id: string; polygons: Point[][][]; bottom: number; top: number; source: 'map' | 'estimate' | 'unknown' }
 export type Ground = { size: number; heights: Float32Array }
 export type Picture = { canvas: HTMLCanvasElement; sharp: boolean; roads: boolean; half: number; credit: string; link: string }
 
@@ -26,7 +26,12 @@ const project = (place: Place) => ({
 const metresPerWorld = (place: Place) => EARTH * Math.cos(place.latitude * Math.PI / 180)
 
 async function request(url: string, signal: AbortSignal): Promise<Response> {
-  const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]), credentials: 'omit' })
+  const send = () => fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]), credentials: 'omit' })
+  // One dropped connection should not lose the picture or the ground.
+  const response = await send().catch((error: unknown) => {
+    if (signal.aborted) throw error
+    return send()
+  })
   if (!response.ok) throw new Error(`Map request failed (${response.status})`)
   return response
 }
@@ -231,7 +236,7 @@ export async function loadBuildings(place: Place, signal: AbortSignal): Promise<
         const height = Number(properties.height) || Number(properties.num_floors) * FLOOR_HEIGHT || 0
         const bottom = Number(properties.min_height) || Number(properties.min_floor) * FLOOR_HEIGHT || 0
         const known = height > bottom
-        result.push({ id: String(properties.id ?? `${x}/${y}/${name}/${index}`), polygons: classifyRings(rings as never) as Point[][][], bottom: known ? bottom : 0, top: known ? height : UNKNOWN_HEIGHT, known })
+        result.push({ id: String(properties.id ?? `${x}/${y}/${name}/${index}`), polygons: classifyRings(rings as never) as Point[][][], bottom: known ? bottom : 0, top: known ? height : UNKNOWN_HEIGHT, source: known ? 'map' : 'unknown' })
       }
     }
   })

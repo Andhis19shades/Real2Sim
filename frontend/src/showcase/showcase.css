@@ -17,8 +17,9 @@
 .area-problem { margin: 0 0 18px; color: #f3d9a4; font-size: 15px; line-height: 1.5; }
 .area-credit { margin: 12px 0 0; color: var(--dim); font-size: 12.5px; line-height: 1.6; }
 .area-credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
-.area-overlay { right: 18px; flex-wrap: wrap; }
+.area-overlay { right: 430px; flex-wrap: wrap; }
 .area-key { display: inline-flex; align-items: center; gap: 7px; }
 .area-key i { width: 10px; height: 10px; border-radius: 3px; }
 .area-missing { color: #f3d9a4; }
 .viewer-message .area-retry { margin-top: 8px; pointer-events: auto; }
+@media (max-width: 720px) { .area-overlay { right: 18px; } }

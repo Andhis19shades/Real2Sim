@@ -15,7 +15,7 @@ const AreaPreview = lazy(() => import('../area/AreaPreview'))
 
 const CODE = 'https://github.com/Andhis19shades/Real2Sim'
 const VIEWS: Array<[PreviewMode, string]> = [['mesh', 'Mesh'], ['pointcloud', 'Points'], ['dense', 'Dense points'], ['collision', 'Collision'], ['cameras', 'Cameras']]
-const AREA_VIEWS: Array<[AreaView, string]> = [['all', 'Buildings'], ['known', 'Known heights'], ['ground', 'Ground']]
+const AREA_VIEWS: Array<[AreaView, string]> = [['all', 'Buildings'], ['known', 'Mapped heights'], ['ground', 'Ground']]
 const STEPS: Array<[string, string, string]> = [
   ['Check the photos', 'Broken, blurry and near-duplicate photos are found first.', 'OpenCV, FFmpeg'],
   ['Find the cameras', 'Photos are matched to work out where each one was taken.', 'COLMAP'],
@@ -105,9 +105,9 @@ export default function Showcase() {
   const drone = list.find((item) => item.run_id === 'drone') ?? null
   const model = list.find((item) => item.run_id === chosen) ?? null
   const facts: Array<[string, string]> = place ? [
-    ['Area shown', '700 × 700 m'],
     ['Buildings drawn', count(area?.buildings ?? null)],
-    ['With a height in the map', count(area?.known ?? null)],
+    ['Height from map data', count(area?.known ?? null)],
+    ['Height estimated', count(area?.estimated ?? null)],
     ['Ground rise, about', area?.relief == null ? '—' : `${Math.round(area.relief)} m`],
   ] : model ? [
     ['Photos placed', count(model.registered_images)],
@@ -148,7 +148,7 @@ export default function Showcase() {
             <div className="section-heading"><div>
               <h2>{place ? 'Your area' : model?.dataset ?? 'Finished models'}</h2>
               <p>{place
-                ? <>Made in your browser from public map data. Real2Sim did not scan this place.{place.accuracy > 300 ? ` Your browser only knew your location to within about ${place.accuracy >= 1000 ? `${Math.round(place.accuracy / 1000)} km` : `${Math.round(place.accuracy / 100) * 100} m`}, so this may not be the right spot.` : ''}</>
+                ? <>The 700 × 700 m around you, made in your browser from public map data. Real2Sim did not scan this place.{place.accuracy > 300 ? ` Your browser only knew your location to within about ${place.accuracy >= 1000 ? `${Math.round(place.accuracy / 1000)} km` : `${Math.round(place.accuracy / 100) * 100} m`}, so this may not be the right spot.` : ''}</>
                 : failed ? 'The models could not load. Please reload the page.' : model ? <>Built by Real2Sim from <a href={model.source} target="_blank" rel="noreferrer">{model.source_name}</a>.</> : 'Loading the models.'}</p>
             </div>
               <div className="heading-actions" role="group" aria-label="Choose a model">
@@ -175,11 +175,11 @@ export default function Showcase() {
             </div>
             {place && <p className="area-credit">
               {area?.credit && <><a href={area.credit.link} target="_blank" rel="noreferrer">{area.credit.text}</a>. </>}
-              Buildings: <a href="https://overturemaps.org" target="_blank" rel="noreferrer">Overture Maps Foundation</a>, with <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>, Google Open Buildings and Microsoft (ODbL). Ground height: <a href="https://registry.opendata.aws/terrain-tiles" target="_blank" rel="noreferrer">Terrain Tiles</a>, from <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">SRTM and other public sources</a>.
+              Buildings: <a href="https://overturemaps.org" target="_blank" rel="noreferrer">Overture Maps Foundation</a>, with <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>, Google Open Buildings and Microsoft (ODbL). Height estimates: <a href="https://sites.research.google/gr/open-buildings/temporal/" target="_blank" rel="noreferrer">Google Open Buildings 2.5D</a> (CC BY 4.0), made from Copernicus Sentinel data. Ground height: <a href="https://registry.opendata.aws/terrain-tiles" target="_blank" rel="noreferrer">Terrain Tiles</a>, from <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">SRTM and other public sources</a>.
             </p>}
             {(place || model) && <dl className="model-facts">{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
             {place
-              ? <p className="showcase-note">Buildings are simple blocks. Most have no height in the public maps, so those are drawn at the same 6 m and coloured grey. Where only the number of floors is known, each floor counts as 3 m. Some buildings may be missing or out of date.{area?.sharp === false ? ' This satellite picture shows about 10 m per pixel, so houses are not visible in it.' : ''}{area?.roads ? ' Roads are drawn from the map, not to their real width.' : ''}</p>
+              ? <p className="showcase-note">Buildings are simple blocks. Few have a height in the public maps, where a floor counts as 3 m if only floors are listed. Green ones use Google’s 2023 estimate from satellite pictures, often a few metres off. Where neither exists, blocks are grey and all 6 m. Some buildings may be missing or out of date.{area?.sharp === false ? ' This satellite picture shows about 10 m per pixel, so houses are not visible in it.' : ''}{area?.roads ? ' Roads are drawn from the map, not to their real width.' : ''}</p>
               : <p className="showcase-note">To load quickly, Dense points shows a sample of 400,000 points. The models have no real-world size set, and areas no photo saw have holes.</p>}
           </section>
 

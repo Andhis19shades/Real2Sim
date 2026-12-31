@@ -189,7 +189,8 @@ cd frontend && npm run build:showcase
 
 The button asks for the visitor's location and builds the 700 m around it in the browser (`frontend/src/area`). It is not a reconstruction, and the page says so. Nothing is stored, but these services receive the area they are asked for:
 
-- Buildings and roads: [Overture Maps](https://docs.overturemaps.org/) tiles, ODbL. The newest release is looked up each time, because old ones are deleted. Buildings without a recorded height are drawn at 6 m in grey, and a floor count is taken as 3 m per floor.
+- Buildings and roads: [Overture Maps](https://docs.overturemaps.org/) tiles, ODbL. The newest release is looked up each time, because old ones are deleted. A floor count is taken as 3 m per floor.
+- Missing building heights: [Google Open Buildings 2.5D Temporal](https://sites.research.google/gr/open-buildings/temporal/), 2023, CC BY 4.0, for South and South-East Asia, Africa and Latin America. Only the needed part of each file is read. In parts of five Indian cities it covered 97% of buildings. For 301 buildings there that also had a mapped height or floor count, the median difference was about 3 m. Buildings with neither are drawn at 6 m in grey.
 - Ground height: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles), averaged over about 60 m so that roofs and trees do not show as lumps.
 - Satellite picture: [EOxCloudless 2024](https://cloudless.eox.at/license-non-commercial), about 10 m per pixel, for non-commercial use, with the mapped roads drawn on it.
 

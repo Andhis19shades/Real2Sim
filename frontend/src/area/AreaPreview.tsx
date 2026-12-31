@@ -2,14 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { groundAt, makeBuildings, makeGround } from './build'
-import { HALF, UNKNOWN_HEIGHT, loadBuildings, loadGround, loadPicture, type Ground, type Place } from './data'
+import { HALF, UNKNOWN_HEIGHT, loadBuildings, loadGround, loadPicture, type Building, type Ground, type Place } from './data'
 
 export type AreaView = 'all' | 'known' | 'ground'
-export type AreaFacts = { buildings: number | null; known: number | null; relief: number | null; sharp: boolean | null; roads: boolean; credit: { text: string; link: string } | null }
+export type AreaFacts = { buildings: number | null; known: number | null; estimated: number | null; relief: number | null; sharp: boolean | null; roads: boolean; credit: { text: string; link: string } | null }
 type Props = { place: Place; view: AreaView; resetToken: number; onFacts: (facts: AreaFacts) => void }
 
-const KNOWN = 0x71baf0
-const UNKNOWN = 0xa9a396
+const COLORS: Record<Building['source'], number> = { map: 0x71baf0, estimate: 0x6fc9a8, unknown: 0xa9a396 }
 
 export default function AreaPreview({ place, view, resetToken, onFacts }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -19,6 +18,8 @@ export default function AreaPreview({ place, view, resetToken, onFacts }: Props)
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [message, setMessage] = useState('')
   const [missing, setMissing] = useState<string[]>([])
+  const [estimating, setEstimating] = useState(false)
+  const [kinds, setKinds] = useState<Array<Building['source']>>([])
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
@@ -26,6 +27,7 @@ export default function AreaPreview({ place, view, resetToken, onFacts }: Props)
     if (!host) return
     setState('loading')
     setMissing([])
+    setEstimating(false)
     const leaving = new AbortController()
     let renderer: THREE.WebGLRenderer
     try {
@@ -100,6 +102,12 @@ export default function AreaPreview({ place, view, resetToken, onFacts }: Props)
 
     const load = async () => {
       const { signal } = leaving
+      // The estimates take longest, so the area appears first and gets them when they arrive.
+      const estimates = import('./heights').then(async (tools) => {
+        const map = await tools.loadHeights(place, HALF, AbortSignal.any([signal, AbortSignal.timeout(45000)]))
+        return (list: Building[]) => tools.estimateHeights(list, map)
+      })
+      estimates.catch(() => undefined)
       const [pictured, grounded, built] = await Promise.allSettled([loadPicture(place, signal), loadGround(place, signal), loadBuildings(place, signal)])
       if (signal.aborted) return
       const picture = pictured.status === 'fulfilled' ? pictured.value : null
@@ -113,11 +121,7 @@ export default function AreaPreview({ place, view, resetToken, onFacts }: Props)
         texture.colorSpace = THREE.SRGBColorSpace
         texture.anisotropy = renderer.capabilities.getMaxAnisotropy()
       }
-      const known = (buildings ?? []).filter((item) => item.known)
-      const unknown = (buildings ?? []).filter((item) => !item.known)
-      const knownBlocks = makeBuildings(known, ground, picture, texture, KNOWN)
-      const unknownBlocks = makeBuildings(unknown, ground, picture, texture, UNKNOWN)
-      scene.add(makeGround(ground, picture, texture), knownBlocks, unknownBlocks)
+      scene.add(makeGround(ground, picture, texture))
       middle = groundAt(ground, 0, 0)
       const pin = new THREE.Group()
       const pinColor = new THREE.MeshBasicMaterial({ color: 0xf2aa40, toneMapped: false })
@@ -130,21 +134,41 @@ export default function AreaPreview({ place, view, resetToken, onFacts }: Props)
       pin.position.z = middle
       scene.add(pin)
       showRef.current = (next) => {
-        knownBlocks.visible = next !== 'ground'
-        unknownBlocks.visible = next === 'all'
+        blocks.forEach((group, source) => { group.visible = next === 'all' || (next === 'known' && source === 'map') })
         redraw()
       }
-      showRef.current(viewRef.current)
+      const blocks = new Map<Building['source'], THREE.Group>()
+      const draw = (list: Building[]) => {
+        blocks.forEach((group) => {
+          scene.remove(group)
+          group.traverse((child) => {
+            if (!(child instanceof THREE.Mesh)) return
+            child.geometry.dispose()
+            ;(child.material as THREE.Material).dispose()
+          })
+        })
+        blocks.clear()
+        for (const source of ['map', 'estimate', 'unknown'] as const) {
+          const group = makeBuildings(list.filter((item) => item.source === source), ground, picture, texture, COLORS[source])
+          blocks.set(source, group)
+          scene.add(group)
+        }
+        setKinds((['map', 'estimate', 'unknown'] as const).filter((source) => list.some((item) => item.source === source)))
+        showRef.current?.(viewRef.current)
+      }
+      draw(buildings ?? [])
       fit()
-      const unique = (list: typeof known) => new Set(list.map((item) => item.id)).size
-      onFacts({
-        buildings: buildings && unique(buildings),
-        known: buildings && unique(known),
+      const unique = (list: Building[], source?: Building['source']) => new Set(list.filter((item) => !source || item.source === source).map((item) => item.id)).size
+      const facts = (list: Building[] | null, estimated: number | null) => onFacts({
+        buildings: list && unique(list),
+        known: list && unique(list, 'map'),
+        estimated,
         relief: ground && Math.max(...ground.heights) - Math.min(...ground.heights),
         sharp: picture && picture.sharp,
         roads: picture?.roads ?? false,
         credit: picture && { text: picture.credit, link: picture.link },
       })
+      facts(buildings, null)
       setMissing([
         !picture && 'The satellite picture did not load.',
         !ground && 'The ground height did not load, so the ground is drawn flat.',
@@ -152,6 +176,14 @@ export default function AreaPreview({ place, view, resetToken, onFacts }: Props)
         buildings?.length === 0 && 'The building map has nothing here.',
       ].filter((item): item is string => Boolean(item)))
       setState('ready')
+      if (!buildings?.some((item) => item.source === 'unknown')) return
+      setEstimating(true)
+      const estimate = await estimates.catch(() => null)
+      if (signal.aborted) return
+      const improved = estimate ? estimate(buildings) : buildings
+      if (estimate) draw(improved)
+      facts(improved, unique(improved, 'estimate'))
+      setEstimating(false)
     }
     load().catch((error: unknown) => {
       if (leaving.signal.aborted) return
@@ -190,8 +222,10 @@ export default function AreaPreview({ place, view, resetToken, onFacts }: Props)
     <div className={`viewer-stage viewer-${state}`} ref={hostRef}>
       <div className="viewer-overlay viewer-overlay-top area-overlay">
         <span className="viewer-chip">Made from map data, not a drone scan</span>
-        {state === 'ready' && view !== 'ground' && <span className="viewer-chip area-key"><i style={{ background: '#71baf0' }} />Height from map data</span>}
-        {state === 'ready' && view === 'all' && <span className="viewer-chip area-key"><i style={{ background: '#a9a396' }} />Height unknown, drawn at {UNKNOWN_HEIGHT} m</span>}
+        {state === 'ready' && kinds.filter((source) => view === 'all' || (view === 'known' && source === 'map')).map((source) => <span className="viewer-chip area-key" key={source}>
+          <i style={{ background: `#${COLORS[source].toString(16)}` }} />{source === 'map' ? 'Height from map data' : source === 'estimate' ? 'Height estimated from satellite' : `Height unknown, drawn at ${UNKNOWN_HEIGHT} m`}
+        </span>)}
+        {state === 'ready' && estimating && <span className="viewer-chip area-key" role="status"><span className="spinner small" />Estimating heights</span>}
         {missing.map((item) => <span className="viewer-chip area-missing" role="note" key={item}>{item}</span>)}
       </div>
       {state !== 'ready' && (
