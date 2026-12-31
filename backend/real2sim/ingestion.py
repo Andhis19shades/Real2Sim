@@ -142,6 +142,53 @@ def _metadata(path: Path) -> dict[str, Any]:
                 "datetime": exif.get(36867)}
 
 
+def _lens(path: Path) -> dict[str, Any] | None:
+    """Which camera and focal length took a photo, or None when the file does not say.
+
+    `focal_ratio` is the focal length divided by the longer image side, so it stays right after resizing."""
+    with Image.open(path) as image:
+        exif = image.getexif()
+        details = exif.get_ifd(34665)
+        size = sorted(image.size, reverse=True)
+        turned = exif.get(274, 1) in (5, 6, 7, 8)
+        landscape = (image.width >= image.height) != turned
+
+    def number(value) -> float | None:
+        try:
+            value = float(value)
+        except (TypeError, ValueError, ZeroDivisionError):
+            return None
+        return value if np.isfinite(value) and value > 0 else None
+
+    maker, model = (str(exif.get(tag) or "").replace("\x00", "").strip() for tag in (271, 272))
+    focal_mm, focal_35mm = number(details.get(37386)), number(details.get(41989))
+    if not model or not (focal_mm or focal_35mm):
+        return None
+    ratio = None
+    if focal_35mm:
+        # "35 mm equivalent" compares image diagonals; a 35 mm frame is 36 x 24 mm.
+        ratio = focal_35mm / math.hypot(36, 24) * math.hypot(*size) / size[0]
+    elif number(details.get(41486)) and number(details.get(40962)) and details.get(41488, 2) in (2, 3):
+        # Pixels per inch or centimetre on the sensor itself, for the size the camera recorded.
+        sensor_width_mm = number(details.get(40962)) / number(details.get(41486)) * (25.4 if details.get(41488, 2) == 2 else 10.0)
+        ratio = focal_mm / sensor_width_mm
+    if ratio is not None and not 0.2 < ratio < 20:
+        ratio = None
+    return {"name": f"{maker} {model}".strip(), "focal_length_mm": focal_mm, "focal_length_35mm": focal_35mm,
+            "original_size": size, "landscape": landscape, "focal_ratio": ratio}
+
+
+def group_by_lens(photos: list[tuple[str, dict[str, Any] | None]]) -> list[dict[str, Any]]:
+    """Photos taken with the same camera at the same focal length and size, so they can share one lens model."""
+    groups: dict[tuple, dict[str, Any]] = {}
+    for name, lens in photos:
+        if lens is None:
+            continue
+        key = (lens["name"], lens["focal_length_mm"], lens["focal_length_35mm"], *lens["original_size"], lens["landscape"])
+        groups.setdefault(key, {**lens, "images": []})["images"].append(name)
+    return [group for group in groups.values() if len(group["images"]) > 1]
+
+
 def _phash(path: Path) -> np.ndarray:
     image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
     if image is None:
@@ -299,6 +346,7 @@ def prepare_input(source: Path, run_root: Path, config: PipelineConfig, logger) 
     hashes: list[tuple[str, np.ndarray]] = []
     near_pairs: list[dict[str, Any]] = []
     accepted: list[Path] = []
+    lenses: list[tuple[str, dict[str, Any] | None]] = []
     for path, record in zip(candidates, records):
         if not record["valid"]:
             continue
@@ -326,6 +374,8 @@ def prepare_input(source: Path, run_root: Path, config: PipelineConfig, logger) 
                 image.save(destination)
         record["processed_path"] = str(destination.relative_to(run_root))
         accepted.append(destination)
+        # The resized copy has no camera details, so they are passed on separately.
+        lenses.append((destination.name, _lens(path)))
 
     camera_calibration = _load_camera_calibration(raw_root)
     annotation_report = _validate_annotations(raw_root)
@@ -339,6 +389,7 @@ def prepare_input(source: Path, run_root: Path, config: PipelineConfig, logger) 
         except OSError:
             continue
     dataset_hash = hashlib.sha256(json.dumps(source_records, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    lens_groups = group_by_lens(lenses)
     report = {"dataset_id": dataset_hash, "source": str(source), "source_type": "video" if videos else ("zip" if archives else "images"),
               "images_examined": len(records), "images_usable": len(accepted),
               "invalid_images": [r for r in records if not r["valid"]],
@@ -350,6 +401,8 @@ def prepare_input(source: Path, run_root: Path, config: PipelineConfig, logger) 
               "camera_models": sorted({str(r["metadata"]["camera_model"]) for r in records if r.get("valid") and r["metadata"].get("camera_model")}),
               "gps_images": sum(bool(r.get("metadata", {}).get("gps")) for r in records if r.get("valid")),
               "camera_calibration": camera_calibration,
+              "lens_groups": [{**{key: value for key, value in group.items() if key != "images"},
+                               "image_count": len(group["images"])} for group in lens_groups],
               "annotation_validation": annotation_report}
     write_json(run_root / "reports" / "input_report.json", report)
     logger.info("Input validation: %s unique images from %s candidates", len(accepted), len(records))
@@ -361,4 +414,5 @@ def prepare_input(source: Path, run_root: Path, config: PipelineConfig, logger) 
                          "Take 20 or more overlapping photos while moving around the object.")
     if annotation_report["status"] == "invalid":
         raise ValueError(f"Supplied annotations failed validation: {annotation_report['issue_count']} issue(s)")
-    return {"image_dir": processed_root, "image_paths": accepted, "camera_calibration": camera_calibration, "report": report}
+    return {"image_dir": processed_root, "image_paths": accepted, "camera_calibration": camera_calibration,
+            "lens_groups": lens_groups, "report": report}

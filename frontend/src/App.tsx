@@ -11,6 +11,7 @@ import type { DashboardData, DroneDetail, HealthData, LiveSimulationState, Pipel
 import { api } from './api'
 import type { PreviewMode } from './components/ThreePreview'
 import HomeStory from './components/HomeStory'
+import VehiclePhotos from './components/VehiclePhotos'
 
 const ThreePreview = lazy(() => import('./components/ThreePreview'))
 
@@ -484,6 +485,8 @@ function OverviewPage(props: OverviewProps) {
           </div>
           {run && <dl className="model-facts">{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
         </section>
+
+        {run && <VehiclePhotos key={run.run_id} runId={run.run_id} />}
 
         {runs.length > 0 && <section>
           <div className="section-heading"><div><h2>Everything you have scanned</h2><p>{stats ? `${formatNumber(stats.successful_reconstructions)} models from ${formatNumber(stats.processed_images)} photos.` : ''}</p></div><button className="button button-secondary" onClick={() => onNavigate('runs')}>All runs <ArrowRight size={15} /></button></div>

@@ -278,3 +278,21 @@ th, td { padding-left: 24px; padding-right: 14px; }
   .metric-card > strong { font-size: 25px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation-duration: .01ms !important; } }
+
+/* Vehicles marked in a run's photos, below its model */
+.vehicle-photos { scroll-margin-top: calc(var(--header) + 20px); }
+.vehicle-photos .section-heading p { max-width: 68ch; }
+.vehicle-photos .section-heading a { color: var(--text); }
+.vehicle-photo { position: relative; margin: 0; border-radius: 20px; overflow: hidden; background: var(--panel); }
+.vehicle-photo > img { display: block; width: 100%; aspect-ratio: 4 / 3; max-height: 76vh; object-fit: contain; background: #0d1018; }
+.vehicle-photo > .icon-button { position: absolute; top: calc(50% - 56px); left: 16px; width: 44px; height: 44px; border-radius: 50%; background: #0a0d14c7; }
+.vehicle-photo > .icon-button:last-of-type { left: auto; right: 16px; }
+.vehicle-photo figcaption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 16px 20px; }
+.vehicle-photo figcaption strong { font-size: 17px; font-weight: 500; }
+.vehicle-photo figcaption span { color: var(--muted); font-size: 14px; }
+.vehicle-strip { display: flex; gap: 8px; margin-top: 12px; padding: 3px 3px 10px; overflow-x: auto; }
+.vehicle-strip button { position: relative; flex: 0 0 112px; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: var(--panel); cursor: pointer; opacity: .62; }
+.vehicle-strip button:hover, .vehicle-strip button.selected { opacity: 1; }
+.vehicle-strip button.selected { box-shadow: 0 0 0 2px var(--cyan); }
+.vehicle-strip img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.vehicle-strip span { position: absolute; right: 5px; bottom: 5px; min-width: 22px; padding: 2px 6px; border-radius: 9px; background: #0a0d14d9; color: var(--text); font-size: 12px; text-align: center; }

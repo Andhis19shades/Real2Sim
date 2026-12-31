@@ -103,7 +103,7 @@ def run_pipeline(source: Path, run_root: Path, config: PipelineConfig | None = N
                                   "image_report": "reports/input_report.json"})
         sfm = stage("camera_registration_and_sparse_sfm",
                     lambda: run_sfm(ingested["image_dir"], run_root / "reconstruction", config, logger,
-                                    ingested.get("camera_calibration")))
+                                    ingested.get("camera_calibration"), ingested.get("lens_groups")))
         manifest["metrics"]["registration_rate"] = sfm["report"]["registration_rate"]
         manifest["metrics"]["registered_images"] = sfm["report"]["registered_image_count"]
         manifest["metrics"]["reprojection_error_px"] = sfm["report"]["reprojection_error_px"]
@@ -145,6 +145,8 @@ def run_pipeline(source: Path, run_root: Path, config: PipelineConfig | None = N
             ground, _ = find_ground_plane(sfm["sparse_points"], max(geometry_config.voxel_size * 2, 0.01), camera_poses)
             sample = sfm["points"][::max(1, len(sfm["points"]) // 200_000)]
             extend_subject_region(subject, np.vstack((sample, sfm["sparse_points"])), ground)
+        if subject["found"] or dense_completed:
+            # Lets the mesh stage remove surface that no photo measured, such as ground hidden under trees.
             camera_centres = camera_centres_and_ups(camera_poses)[0]
         if config.crop_to_subject and not subject["found"]:
             manifest["warnings"].append(f"The whole scene was reconstructed instead of one object: {subject['reason']}.")

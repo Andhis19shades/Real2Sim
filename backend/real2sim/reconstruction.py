@@ -160,7 +160,9 @@ def _openmvs_executables(config: PipelineConfig) -> tuple[Path | None, Path | No
 
 
 def run_sfm(image_dir: Path, output_dir: Path, config: PipelineConfig, logger,
-            calibration: dict[str, Any] | None = None) -> dict[str, Any]:
+            calibration: dict[str, Any] | None = None,
+            lens_groups: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """lens_groups: photos known to share one lens, from group_by_lens. Not used with a supplied calibration."""
     try:
         import pycolmap
     except ImportError as error:
@@ -203,10 +205,33 @@ def run_sfm(image_dir: Path, output_dir: Path, config: PipelineConfig, logger,
         camera_mode = pycolmap.CameraMode.SINGLE
     threads = min(os.cpu_count() or 1, config.sfm_max_threads)
     extraction_options = pycolmap.FeatureExtractionOptions(use_gpu=False, num_threads=threads)
-    pycolmap.extract_features(str(database), str(image_dir), device=pycolmap.Device.cpu,
-                              camera_model=reader_options.camera_model,
-                              extraction_options=extraction_options, reader_options=reader_options,
-                              camera_mode=camera_mode)
+
+    def extract(options, mode, names: list[str] | None = None) -> None:
+        pycolmap.extract_features(str(database), str(image_dir), image_names=names or [], device=pycolmap.Device.cpu,
+                                  camera_model=options.camera_model, extraction_options=extraction_options,
+                                  reader_options=options, camera_mode=mode)
+
+    groups = [] if calibration else lens_groups or []
+    if groups:
+        # One lens has one set of lens values. Solving them again for every photo leaves too little to place it with.
+        from PIL import Image
+        for group in groups:
+            with Image.open(image_dir / group["images"][0]) as image:
+                width, height = image.size
+            options = pycolmap.ImageReaderOptions()
+            if group["focal_ratio"]:
+                options = pycolmap.ImageReaderOptions(
+                    camera_model="SIMPLE_RADIAL",
+                    camera_params=f"{group['focal_ratio'] * max(width, height):.6f},{width / 2},{height / 2},0")
+            extract(options, pycolmap.CameraMode.SINGLE, group["images"])
+        grouped = {name for group in groups for name in group["images"]}
+        others = sorted(path.name for path in image_dir.iterdir() if path.is_file() and path.name not in grouped)
+        if others:
+            extract(reader_options, camera_mode, others)
+        logger.info("%d photos share %d lens(es) named in their files; %d photos solved on their own",
+                    len(grouped), len(groups), len(others))
+    else:
+        extract(reader_options, camera_mode)
     feature_seconds = time.perf_counter() - start
     logger.info("Feature extraction completed in %.2f s", feature_seconds)
 
@@ -309,6 +334,7 @@ def run_sfm(image_dir: Path, output_dir: Path, config: PipelineConfig, logger,
              "input_image_count": len(all_names), "registered_images": registered_names,
              "failed_images": failed_names,
              "registration_rate": len(registered_names) / max(1, len(all_names)),
+             "shared_lens_count": len(groups),
              "camera_count": len(model.cameras), "cameras": _camera_data(model),
              "camera_poses": poses,
              "feature_matching": matching_stats,
