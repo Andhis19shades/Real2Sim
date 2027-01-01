@@ -55,11 +55,13 @@ All four models loaded in MuJoCo and completed 500 physics steps with a test bal
 
 If dense reconstruction is unavailable or fails, the run continues with the sparse points and says so.
 
+A finished run can also get a **realistic view** made of Gaussian splats, trained from its photos with [Brush](https://github.com/ArthurBrussee/brush). Splats are only for looking at; physics and measuring use the mesh. [How it works](docs/usage.md#optional-realistic-view-with-gaussian-splats)
+
 ## The website
 
 ![The Real2Sim website home page, with a city at night behind the headline "Turn photos into places you can simulate"](docs/images/website-home.jpg)
 
-A React and Three.js site on top of a FastAPI backend. Upload photos or video, orbit the finished model, switch between mesh, points, collision shapes and cameras, run the physics live, and download every report. <sub>Background footage: [SK Movies & Photos on Pexels](https://www.pexels.com/video/time-lapse-of-dubai-at-night-11284796/).</sub>
+A React and Three.js site on top of a FastAPI backend. Upload photos or video, orbit the finished model, switch between mesh, realistic view, points, collision shapes and cameras, run the physics live, and download every report. <sub>Background footage: [SK Movies & Photos on Pexels](https://www.pexels.com/video/time-lapse-of-dubai-at-night-11284796/).</sub>
 
 ## Detection and segmentation
 
@@ -107,7 +109,7 @@ backend/.venv/bin/python -m backend.cli serve
 cd frontend && npm ci && npm run dev
 ```
 
-Run the 75 automated tests:
+Run the 80 automated tests:
 
 ```bash
 backend/.venv/bin/python -m pip install -r backend/requirements-vision.txt 'pytest==9.0.2' 'httpx==0.28.1'

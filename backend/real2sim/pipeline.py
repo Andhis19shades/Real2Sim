@@ -30,7 +30,7 @@ def run_pipeline(source: Path, run_root: Path, config: PipelineConfig | None = N
     run_root = run_root.resolve()
     # First, so a stop during this cleanup cannot leave an old result that looks complete.
     (run_root / "manifest.json").unlink(missing_ok=True)
-    for generated in ("frames", "preprocessing", "reconstruction", "pointcloud", "mesh", "blender", "mujoco", "reports", "logs", "real_scale"):
+    for generated in ("frames", "preprocessing", "reconstruction", "pointcloud", "mesh", "blender", "mujoco", "reports", "logs", "real_scale", "splats"):
         path = run_root / generated
         if path.exists(): shutil.rmtree(path)
     run_root.mkdir(parents=True, exist_ok=True)

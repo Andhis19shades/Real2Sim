@@ -15,8 +15,10 @@ import { RealSizePanel, formatLength, useRealScale } from './components/RealSize
 import type { ModelPoint } from './components/RealSize'
 import VehiclePhotos from './components/VehiclePhotos'
 
+const RealisticView = lazy(() => import('./components/RealisticView'))
 const ThreePreview = lazy(() => import('./components/ThreePreview'))
 
+type ViewMode = PreviewMode | 'realistic'
 type PageId = 'overview' | 'projects' | 'datasets' | 'calibration' | 'sfm' | 'dense' | 'geometry' | 'simulation' | 'drone' | 'runs' | 'logs' | 'settings'
 
 const pageInfo: Record<PageId, { title: string; subtitle: string }> = {
@@ -137,7 +139,7 @@ function App() {
   activeJobRef.current = activeJobId
   const navRef = useRef<HTMLElement | null>(null)
   const toolsRef = useRef<HTMLDivElement | null>(null)
-  const [previewMode, setPreviewMode] = useState<PreviewMode>('mesh')
+  const [previewMode, setPreviewMode] = useState<ViewMode>('mesh')
   const [previewReset, setPreviewReset] = useState(0)
   const [simulationResult, setSimulationResult] = useState<{ runId: string; result: Record<string, any> } | null>(null)
   const [simulationBusy, setSimulationBusy] = useState(false)
@@ -464,8 +466,8 @@ type OverviewProps = {
   onNew: () => void
   onNavigate: (page: PageId) => void
   onSelectRun: (runId: string) => void
-  previewMode: PreviewMode
-  setPreviewMode: (mode: PreviewMode) => void
+  previewMode: ViewMode
+  setPreviewMode: (mode: ViewMode) => void
   previewReset: number
   onResetPreview: () => void
 }
@@ -479,7 +481,7 @@ function OverviewPage(props: OverviewProps) {
   const [marks, setMarks] = useState<ModelPoint[]>([])
   const stopMeasuring = useCallback(() => { setMeasuring(false); setMarks([]) }, [])
   useEffect(() => stopMeasuring(), [run?.run_id, stopMeasuring])
-  const showMode = (mode: PreviewMode) => { stopMeasuring(); setPreviewMode(mode) }
+  const showMode = (mode: ViewMode) => { stopMeasuring(); setPreviewMode(mode) }
   const addMark = (point: ModelPoint) => setMarks((current) => {
     if (current.length < 2) return [...current, point]
     const [first, second] = current.map((mark) => Math.hypot(...mark.map((value, axis) => value - point[axis])))
@@ -499,12 +501,12 @@ function OverviewPage(props: OverviewProps) {
           <div className="section-heading"><div><h2>{!run || run.run_id === latest?.run_id ? 'Your latest model' : 'Your model'}</h2><p>{run ? `${run.dataset}, ${run.status === 'succeeded' ? 'finished' : 'started'} ${formatTime(run.finished_at_epoch_s ?? run.started_at_epoch_s)}` : loading ? 'Reading your runs.' : 'Upload photos and the finished model appears here.'}</p></div>
             {run && <div className="heading-actions">{latest && run.run_id !== latest.run_id && <button className="button button-quiet" onClick={() => onOpenModel(latest.run_id)}>Show latest</button>}<button className="button button-secondary" onClick={() => { onSelectRun(run.run_id); onNavigate('runs') }}>Files and report <ArrowRight size={15} /></button></div>}</div>
           <div className="model-area"><div className="model-frame">
-            <Suspense fallback={<div className="viewer-stage viewer-loading"><div className="viewer-message"><span className="spinner" /><strong>Loading the 3D viewer</strong></div></div>}><ThreePreview runId={run?.run_id ?? null} artifacts={artifacts} mode={previewMode} resetToken={previewReset} onPickPoint={measuring ? addMark : undefined} marks={marks} /></Suspense>
+            <Suspense fallback={<div className="viewer-stage viewer-loading"><div className="viewer-message"><span className="spinner" /><strong>Loading the 3D viewer</strong></div></div>}>{previewMode === 'realistic' && run ? <RealisticView key={run.run_id} runId={run.run_id} resetToken={previewReset} /> : <ThreePreview runId={run?.run_id ?? null} artifacts={artifacts} mode={previewMode === 'realistic' ? 'mesh' : previewMode} resetToken={previewReset} onPickPoint={measuring ? addMark : undefined} marks={marks} />}</Suspense>
             <div className="viewer-toolbar">
               <div className="viewer-tabs" role="tablist" aria-label="What to show">
                 {([
-                  ['mesh', 'Mesh'], ['pointcloud', 'Points'], ['dense', 'Dense points'], ['collision', 'Collision'], ['cameras', 'Cameras'],
-                ] as Array<[PreviewMode, string]>).map(([mode, label]) => <button key={mode} role="tab" aria-selected={previewMode === mode} className={previewMode === mode ? 'selected' : ''} onClick={() => showMode(mode)}>{label}</button>)}
+                  ['mesh', 'Mesh'], ['realistic', 'Realistic'], ['pointcloud', 'Points'], ['dense', 'Dense points'], ['collision', 'Collision'], ['cameras', 'Cameras'],
+                ] as Array<[ViewMode, string]>).map(([mode, label]) => <button key={mode} role="tab" aria-selected={previewMode === mode} className={previewMode === mode ? 'selected' : ''} onClick={() => showMode(mode)}>{label}</button>)}
               </div>
               <button className="icon-button reset-view" aria-label="Reset 3D view" title="Reset view" onClick={onResetPreview}><RotateCcw size={16} /></button>
             </div>

@@ -20,11 +20,12 @@ from pydantic import BaseModel
 
 from .blender_process import locate_blender
 from .config import PipelineConfig, resolve_run_root
-from .jobs import OUTPUTS_ROOT, create_job, get_job, run_job, set_source, simulate_job, start_worker, stop_worker, submit_job
+from .jobs import OUTPUTS_ROOT, create_job, get_job, run_job, set_source, simulate_job, start_worker, stop_worker, submit_job, submit_splats
 from .common import make_logger, software_versions
 from .mujoco_stage import simulate_validation
 from .real_scale import build_real_scale, install_real_scale, read_real_scale, remove_real_scale, simulation_scene, steps_to_land
 from .reconstruction import _openmvs_executables
+from .splats import brush_tool, splat_state
 
 
 @asynccontextmanager
@@ -244,6 +245,7 @@ def health() -> dict[str, Any]:
         "openmvs": {"available": bool(interface_colmap and densify_point_cloud),
                     "interface_colmap": str(interface_colmap) if interface_colmap else None,
                     "densify_point_cloud": str(densify_point_cloud) if densify_point_cloud else None},
+        "brush": {"available": brush_tool() is not None, "path": str(brush_tool()) if brush_tool() else None},
         "drone_inference": {"available": opencv_available and drone_model.is_file(),
                             "runtime": "OpenCV DNN / ONNX / CPU" if opencv_available else None,
                             "model_available": drone_model.is_file(),
@@ -287,7 +289,8 @@ def default_config() -> dict[str, Any]:
 def run_details(run_id: str) -> dict[str, Any]:
     root = _run_root(run_id)
     manifest = _manifest(root)
-    return {"run": _run_summary(root, manifest), "manifest": manifest, "real_scale": read_real_scale(root)}
+    return {"run": _run_summary(root, manifest), "manifest": manifest, "real_scale": read_real_scale(root),
+            "splats": splat_state(root)}
 
 
 class RealScaleRequest(BaseModel):
@@ -299,7 +302,7 @@ def _measurable_run(run_id: str) -> Path:
     root = _run_root(run_id)
     job = get_job(run_id)
     if _manifest(root).get("status") != "succeeded" or (job and job["status"] in {"queued", "running"}):
-        raise HTTPException(409, "Wait for this run to finish before setting its real size")
+        raise HTTPException(409, "Wait for this run to finish first")
     return root
 
 
@@ -326,6 +329,23 @@ def delete_real_scale(run_id: str) -> dict[str, Any]:
         remove_real_scale(root)
         _SIMULATION_SESSIONS.pop(run_id, None)
     return {"run_id": run_id, "real_scale": None}
+
+
+@app.get("/api/runs/{run_id}/splats")
+def run_splats(run_id: str) -> dict[str, Any]:
+    root = _run_root(run_id)
+    _manifest(root)
+    return splat_state(root)
+
+
+@app.post("/api/runs/{run_id}/splats", status_code=202)
+def start_splats(run_id: str) -> dict[str, Any]:
+    root = _measurable_run(run_id)
+    if brush_tool() is None:
+        raise HTTPException(503, "Brush, the tool that makes the realistic view, is not installed")
+    if not submit_splats(root):
+        raise HTTPException(409, "The realistic view of this run is already being made")
+    return splat_state(root)
 
 
 @app.get("/api/runs/{run_id}/logs")

@@ -164,6 +164,18 @@ The default config turns dense reconstruction on and uses the binaries in `data/
 
 The report records whether dense MVS ran, which engine ran it, its point count, duration and resource measurements. A missing executable, too little free memory or an execution error is recorded as a skipped stage with a reason, and the run continues with the sparse cloud.
 
+## Optional realistic view with Gaussian splats
+
+A finished model on the website has a **Realistic** view. It shows the scene as Gaussian splats: many small, soft, see-through blobs of colour, adjusted until they match the photos. Edges, texture and fine detail usually look closer to the photos than the mesh does.
+
+Splats are for looking at. They have no solid surface, so the physics, the collision shapes and **Set real size** keep using the mesh. Places no photo saw stay blurry or empty, and the view looks best near the positions the photos were taken from. The viewer therefore opens at one of those positions and turns only a little when all photos were taken from one side, as in a straight drone flight.
+
+It needs [Brush](https://github.com/ArthurBrussee/brush/releases/tag/v0.3.0) (Apache 2.0), which trains on Apple, AMD, Intel and NVIDIA graphics chips. Put `brush_app` in `data/tooling/brush/`, on `PATH`, or set `REAL2SIM_BRUSH` to its path. Then open a model, choose **Realistic** and press **Make realistic view**. It waits behind any running reconstruction, so only one heavy job runs at a time. On a MacBook Air (M4, 16 GB) it took 4 minutes for 16 banana photos, 6 minutes for 22 video frames of Dubai, 8 minutes for 44 car photos and 10 minutes for 40 drone photos.
+
+The backend reuses the run's camera positions and straightened photos, and starts from up to 80,000 of its dense points. On the 16 banana photos, with every eighth photo kept out of training, starting from dense points instead of the sparse ones raised the structural similarity (SSIM) on the kept-out photos from 0.60 to 0.70 after 1,500 steps, and PSNR from 20.8 to 21.2 dB. That was one test on one scene.
+
+Everything is written to `splats/` in the run: `scene.ply`, which other splat viewers can open, and `splats.json` with the counts and time. The reconstruction's own files are not changed, and a failed try keeps the earlier result.
+
 ## Separate CV experiment
 
 ```bash

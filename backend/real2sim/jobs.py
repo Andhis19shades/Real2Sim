@@ -4,6 +4,7 @@ import calendar
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -18,6 +19,7 @@ from .common import write_json
 from .config import PipelineConfig, resolve_run_root
 from .mujoco_stage import simulate_validation
 from .pipeline import run_pipeline
+from .splats import WORK_FOLDER, claim, make_splats
 
 try:
     import fcntl
@@ -128,6 +130,18 @@ def submit_job(job_id: str, config_data: dict[str, Any] | None = None) -> bool:
     return True
 
 
+def submit_splats(root: Path) -> bool:
+    """Queue the realistic view of a finished run behind any reconstruction. Returns False when already queued."""
+    if not claim(root): return False
+
+    def work() -> None:
+        try: make_splats(root)
+        except Exception: _logger.exception("The realistic view of run %s failed", root.name)
+
+    _executor.submit(work)
+    return True
+
+
 def _read_manifest(path: Path) -> dict[str, Any] | None:
     try: return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError): return None
@@ -190,6 +204,9 @@ def _recover_job(job: dict[str, Any]) -> None:
 
 
 def _recover_jobs() -> None:
+    for work in OUTPUTS_ROOT.glob(f"*/{WORK_FOLDER}"):
+        _stop_leftover_tools(work)
+        shutil.rmtree(work, ignore_errors=True)
     with _connect() as connection:
         rows = connection.execute("SELECT * FROM jobs WHERE status IN ('queued','running')").fetchall()
     for row in rows:

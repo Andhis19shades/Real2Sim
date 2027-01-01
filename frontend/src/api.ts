@@ -77,6 +77,15 @@ export type RealScale = {
   simulation: Record<string, any>
 }
 
+export type SplatState = {
+  status: 'none' | 'queued' | 'running' | 'failed' | 'ready'
+  /** False when the tool that makes splats is missing. */
+  available: boolean
+  progress?: number
+  error?: string | null
+  result: { file: string; sha256: string; splat_count: number; photos: number; size_bytes: number; duration_s: number } | null
+}
+
 export type RunDetails = {
   run: RunSummary
   manifest: Record<string, any>
@@ -180,6 +189,8 @@ export const api = {
     }),
   removeRealScale: (runId: string) =>
     request<unknown>(`/api/runs/${encodeURIComponent(runId)}/real-scale`, { method: 'DELETE' }),
+  splats: (runId: string) => request<SplatState>(`/api/runs/${encodeURIComponent(runId)}/splats`),
+  makeSplats: (runId: string) => request<SplatState>(`/api/runs/${encodeURIComponent(runId)}/splats`, { method: 'POST' }),
   simulate: (runId: string, steps = 500) => request<Record<string, any>>(
     `/api/runs/${encodeURIComponent(runId)}/simulate?steps=${steps}`, { method: 'POST' },
   ),
