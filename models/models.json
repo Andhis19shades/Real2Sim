@@ -59,7 +59,12 @@
    "blender/collision/collision_029.obj",
    "blender/collision/collision_030.obj",
    "blender/collision/collision_031.obj"
-  ]
+  ],
+  "splats": {
+   "file": "splats/scene.ply",
+   "version": "00d1002ecc98",
+   "splat_count": 284393
+  }
  },
  {
   "run_id": "bananas",
@@ -108,6 +113,11 @@
    "blender/collision/collision_016.obj",
    "blender/collision/collision_017.obj",
    "blender/collision/collision_018.obj"
-  ]
+  ],
+  "splats": {
+   "file": "splats/scene.ply",
+   "version": "0be24e7d70c9",
+   "splat_count": 130035
+  }
  }
 ]
