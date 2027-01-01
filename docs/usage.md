@@ -5,6 +5,7 @@ Installation, commands, API, outputs and detailed behaviour. For what the projec
 ## Current implementation and limitations
 
 - CPU PyCOLMAP runs SIFT feature extraction, exhaustive matching and incremental SfM. Camera intrinsics and extrinsics, registration rate and point reprojection errors are recorded.
+- Photos that do not name their camera, such as video frames, get a separate lens each. When that leaves almost no 3D points or very different lenses, the run measures one shared lens and places the photos again. If that does not help, the run stops with a reason, or warns that the camera positions are uncertain.
 - Open3D filters the sparse or dense reconstructed cloud and builds a Poisson mesh from at most 12,000 deterministic farthest-point samples (60,000 for a dense cloud). The full processed cloud remains available. Photogrammetric points do not guarantee complete surface coverage, so the mesh is reported as a rough envelope.
 - An optional `camera_calibration.json` provides known camera intrinsics. Metric scale requires both `known_distance_m` and two 3D reference points expressed in SfM coordinates. Otherwise the output is normalized and marked uncalibrated.
 - Blender runs headlessly and saves a `.blend` project and OBJ. CoACD creates convex collision pieces. The generated MJCF is loaded by MuJoCo and tested with a dynamic probe.

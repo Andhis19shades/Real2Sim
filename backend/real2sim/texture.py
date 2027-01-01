@@ -223,7 +223,8 @@ def texture_mesh(views: list[dict[str, Any]], mesh_path: Path, output_dir: Path,
     labels = _choose_views(scores, vertices[faces].mean(axis=1), normals, average)
     covered = labels >= 0
     seen_share = float(covered.mean())
-    if seen_share < 0.5:
+    # A flight in one direction never sees the backs of buildings, so well under half can still be a good result.
+    if seen_share < 0.35:
         raise RuntimeError(f"the photos cover only {seen_share:.0%} of the surface")
 
     # Patches: connected faces that use the same photo.

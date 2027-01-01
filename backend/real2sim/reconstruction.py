@@ -159,6 +159,102 @@ def _openmvs_executables(config: PipelineConfig) -> tuple[Path | None, Path | No
     return openmvs_tool("InterfaceCOLMAP", config), openmvs_tool("DensifyPointCloud", config)
 
 
+# A healthy model has 80 or more points for each placed photo. Below this, the camera positions cannot be trusted.
+MIN_POINTS_PER_PHOTO = 20
+# First guesses for the focal length, as a share of the long side: wide (drones, phones), normal and narrow.
+FOCAL_GUESSES = (0.7, 0.85, 1.2)
+COLLAPSED_MESSAGE = ("The camera positions could not be worked out from these photos, so there is no usable 3D model. "
+                     "Photos taken while moving around the scene work best; flying or walking straight ahead, or "
+                     "turning on the spot, gives too little depth.")
+
+
+def _focal_shares(model) -> np.ndarray:
+    return np.array([camera.params[0] / max(camera.width, camera.height) for camera in model.cameras.values()])
+
+
+def _collapsed(model) -> bool:
+    """Too few points, or a zoom no camera has: the photos hold no usable depth."""
+    return (model is None or model.num_points3D() < MIN_POINTS_PER_PHOTO * max(1, model.num_reg_images())
+            or not 0.3 < float(np.median(_focal_shares(model))) < 5.0)
+
+
+def _lenses_disagree(model) -> bool:
+    """Photos from one camera came out with very different zooms, which bends the model. Good runs stay under 0.17."""
+    shares = _focal_shares(model)
+    low, middle, high = np.percentile(shares, (10, 50, 90))
+    return len(shares) >= 5 and len({(c.width, c.height) for c in model.cameras.values()}) == 1 and (high - low) / middle > 0.25
+
+
+def _largest(models):
+    return max(models.values(), key=lambda item: (item.num_reg_images(), item.num_points3D()), default=None)
+
+
+def _solve_with_one_lens(image_dir: Path, work_dir: Path, threads: int, seed: int, logger):
+    """Second attempt for photos that say nothing about their lens, such as frames from one video.
+
+    With a separate lens for each photo, moving forward and zooming in look the same, and the camera path falls
+    apart. One lens for all photos, held still while the photos are placed, avoids that. Returns the model and the
+    database, or None when this does not apply or does not help."""
+    import pycolmap
+    from PIL import Image
+    sizes = set()
+    for path in image_dir.iterdir():
+        if path.is_file():
+            with Image.open(path) as image: sizes.add(image.size)
+    if len(sizes) != 1:
+        return None
+    width, height = sizes.pop()
+    if work_dir.exists(): shutil.rmtree(work_dir)
+    work_dir.mkdir(parents=True)
+    database = work_dir / "database.db"
+    options = pycolmap.ImageReaderOptions(
+        camera_model="SIMPLE_RADIAL", camera_params=f"{FOCAL_GUESSES[0] * max(width, height)},{width / 2},{height / 2},0")
+    pycolmap.extract_features(str(database), str(image_dir), device=pycolmap.Device.cpu, camera_model="SIMPLE_RADIAL",
+                              extraction_options=pycolmap.FeatureExtractionOptions(use_gpu=False, num_threads=threads),
+                              reader_options=options, camera_mode=pycolmap.CameraMode.SINGLE)
+    pycolmap.match_exhaustive(str(database), device=pycolmap.Device.cpu,
+                              matching_options=pycolmap.FeatureMatchingOptions(use_gpu=False, num_threads=threads))
+
+    def place(name: str, lens: list[float]):
+        db = pycolmap.Database.open(str(database))
+        try:
+            camera = db.read_all_cameras()[0]
+            camera.params = lens
+            camera.has_prior_focal_length = True
+            db.update_camera(camera)
+        finally:
+            db.close()
+        mapping = pycolmap.IncrementalPipelineOptions(min_num_matches=15, ba_global_max_num_iterations=50,
+                                                      ba_use_gpu=False, random_seed=seed, num_threads=threads,
+                                                      ba_refine_focal_length=False, ba_refine_extra_params=False)
+        mapping.mapper.random_seed, mapping.mapper.num_threads = seed, threads
+        mapping.mapper.init_min_tri_angle = 2.0  # a straight flight never sees anything from very different sides
+        target = work_dir / name
+        target.mkdir()
+        return _largest(pycolmap.incremental_mapping(str(database), str(image_dir), str(target), options=mapping))
+
+    total = sum(1 for path in image_dir.iterdir() if path.is_file())
+    for ratio in FOCAL_GUESSES:
+        model = place(f"guess_{ratio}", [ratio * max(width, height), width / 2, height / 2, 0.0])
+        if _collapsed(model) or model.num_reg_images() < total / 2:
+            logger.info("One shared lens with a focal guess of %.2f did not work", ratio)
+            continue
+        adjust = pycolmap.BundleAdjustmentOptions()
+        adjust.print_summary = False
+        adjust.refine_principal_point = False
+        pycolmap.bundle_adjustment(model, adjust)
+        lens = [float(value) for value in next(iter(model.cameras.values())).params]
+        if not 0.3 < lens[0] / max(width, height) < 3.0 or abs(lens[3]) > 0.5:
+            logger.info("One shared lens with a focal guess of %.2f gave an impossible lens", ratio)
+            continue
+        # Place the photos again with the measured lens: points rejected because of the guess now fit.
+        final = place(f"measured_{ratio}", lens)
+        if not _collapsed(final) and final.num_reg_images() >= model.num_reg_images():
+            model = final
+        return model, database
+    return None
+
+
 def run_sfm(image_dir: Path, output_dir: Path, config: PipelineConfig, logger,
             calibration: dict[str, Any] | None = None,
             lens_groups: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -257,16 +353,30 @@ def run_sfm(image_dir: Path, output_dir: Path, config: PipelineConfig, logger,
     mapping_options.mapper.random_seed = config.random_seed
     mapping_options.mapper.num_threads = threads
     models = pycolmap.incremental_mapping(str(database), str(image_dir), str(sparse_root), options=mapping_options)
+    model = _largest(models)
+    model_id = next((key for key, item in models.items() if item is model), 0)
+    recovered, unsure = False, False
+    if (_collapsed(model) or _lenses_disagree(model)) and not calibration and not groups and matching_stats["verified_image_pairs"]:
+        logger.warning("Solving each photo's lens separately gave %d points and no believable lens; trying one shared lens",
+                       model.num_points3D() if model else 0)
+        unsure = True
+        retry = _solve_with_one_lens(image_dir, output_dir / "shared_lens", threads, config.random_seed, logger)
+        if retry is not None and (_collapsed(model) or retry[0].num_reg_images() >= 0.9 * model.num_reg_images()):
+            model, database = retry
+            model_id, recovered, unsure = 0, True, False
+            shutil.rmtree(sparse_root)
+            logger.info("One shared lens worked: %d photos placed, %d points", model.num_reg_images(), model.num_points3D())
     mapping_seconds = time.perf_counter() - start
-    if not models:
+    if model is None:
         raise RuntimeError("These photos could not be matched to each other, so no 3D model could be built. "
                            "Use sharp photos of the same object or place, each overlapping the previous one by more than half.")
-    model_id = max(models, key=lambda key: models[key].num_reg_images())
-    model = models[model_id]
     points, colors, reprojection_errors = _point_records(model)
     if len(points) < 4:
         raise RuntimeError(f"Sparse reconstruction contains only {len(points)} finite 3D points")
+    if _collapsed(model):
+        raise RuntimeError(COLLAPSED_MESSAGE)
     model_path = sparse_root / str(model_id)
+    model_path.mkdir(parents=True, exist_ok=True)
     model.write(str(model_path))
     cloud_path = output_dir / "sparse_cloud.ply"
     export_ply = getattr(model, "export_PLY", None)
@@ -334,7 +444,8 @@ def run_sfm(image_dir: Path, output_dir: Path, config: PipelineConfig, logger,
              "input_image_count": len(all_names), "registered_images": registered_names,
              "failed_images": failed_names,
              "registration_rate": len(registered_names) / max(1, len(all_names)),
-             "shared_lens_count": len(groups),
+             "shared_lens_count": 1 if recovered else len(groups),
+             "recovered_with_shared_lens": recovered, "camera_positions_uncertain": unsure,
              "camera_count": len(model.cameras), "cameras": _camera_data(model),
              "camera_poses": poses,
              "feature_matching": matching_stats,

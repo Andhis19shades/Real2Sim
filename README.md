@@ -107,7 +107,7 @@ backend/.venv/bin/python -m backend.cli serve
 cd frontend && npm ci && npm run dev
 ```
 
-Run the 69 automated tests:
+Run the 75 automated tests:
 
 ```bash
 backend/.venv/bin/python -m pip install -r backend/requirements-vision.txt 'pytest==9.0.2' 'httpx==0.28.1'

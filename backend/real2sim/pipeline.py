@@ -111,6 +111,9 @@ def run_pipeline(source: Path, run_root: Path, config: PipelineConfig | None = N
         if placed < supplied / 2:
             manifest["warnings"].append(f"Only {placed} of {supplied} photos could be matched together, so parts of the "
                                         "scene are missing. Photos with more overlap would help.")
+        if sfm["report"].get("camera_positions_uncertain"):
+            manifest["warnings"].append("The camera positions are uncertain, so the model may look bent. "
+                                        "Photos taken while moving around the scene would help.")
         if config.dense_reconstruction:
             if sfm["report"]["dense"]["completed"]:
                 manifest["stages"].append({"name": "dense_mvs", "status": "succeeded",
