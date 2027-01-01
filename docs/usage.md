@@ -196,7 +196,7 @@ The tests cover image and archive validation, annotation validation, scale trans
 
 ## Public showcase
 
-`frontend/showcase.html` is a static version of the website with two finished models and no backend, so any web host can serve it. Uploads and live physics are not in it. The first command copies only the needed files from two finished runs into the ignored `data/showcase` folder, without local file paths. The second builds the page into `frontend/dist-showcase`.
+`frontend/showcase.html` is a static version of the website with two finished models and no backend, so any web host can serve it. Uploads and live physics are not in it. The first command copies only the needed files from two finished runs into the ignored `data/showcase` folder, without local file paths. Realistic views are included for runs that have one. The second builds the page into `frontend/dist-showcase`.
 
 ```bash
 backend/.venv/bin/python backend/scripts/export_showcase.py --runs data/outputs --out data/showcase --drone RUN_ID --bananas RUN_ID

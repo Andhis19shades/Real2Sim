@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GaussianSplatPLYLoader } from 'three/addons/loaders/GaussianSplatPLYLoader.js'
 import { GaussianSplat } from 'three/addons/objects/GaussianSplat.js'
 import { api } from '../api'
+import { readArtifact } from '../scene/read'
 
 type Props = { runId: string; file: string; version: string; splatCount: number; resetToken: number }
 
@@ -13,12 +14,6 @@ type PoseReport = {
 }
 type Limits = { minAzimuthAngle: number; maxAzimuthAngle: number; minPolarAngle: number; maxPolarAngle: number; maxDistance: number }
 type View = { position: THREE.Vector3; target: THREE.Vector3; fov: number; aspect: number; limits: Limits }
-
-async function read(url: string, signal: AbortSignal): Promise<Response> {
-  const response = await fetch(url, { signal })
-  if (!response.ok) throw new Error(`The file could not be read (${response.status}).`)
-  return response
-}
 
 /** How far the view may turn. Splats fall apart where no photo was taken, and from below the ground they look mirrored. */
 function turnLimits(cameras: THREE.Vector3[], target: THREE.Vector3): Limits {
@@ -106,9 +101,9 @@ export default function SplatCanvas({ runId, file, version, splatCount, resetTok
     const load = async () => {
       setState('loading')
       try {
-        const reportOf = (path: string) => read(api.runArtifact(runId, path), abort.signal).then((response) => response.json())
+        const reportOf = (path: string) => readArtifact(api.runArtifact(runId, path), abort.signal).then((response) => response.json())
         const [buffer, poses, cloud] = await Promise.all([
-          read(`${api.runArtifact(runId, file)}?v=${version}`, abort.signal).then((response) => response.arrayBuffer()),
+          readArtifact(`${api.runArtifact(runId, file)}?v=${version}`, abort.signal).then((response) => response.arrayBuffer()),
           reportOf('reconstruction/reconstruction_report.json') as Promise<PoseReport>,
           reportOf('pointcloud/pointcloud_report.json') as Promise<{ coordinate_transform_4x4?: number[][] }>,
         ])

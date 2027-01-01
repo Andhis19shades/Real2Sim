@@ -4,7 +4,7 @@
 
 Real2Sim works out where each photo was taken, measures millions of 3D points, builds a textured mesh, and creates collision shapes so objects can land on it in MuJoCo. It runs on a laptop without an NVIDIA GPU, from a website or one command, and records timings, memory use, warnings and failures for every run.
 
-**[Open the live site](https://andhis19shades.github.io/Real2Sim/)** to turn two finished models around in your browser. Uploads and live physics need the app on your own computer.
+**[Open the live site](https://andhis19shades.github.io/Real2Sim/)** to turn two finished models around in your browser, as a mesh or as a realistic view. Uploads and live physics need the app on your own computer.
 
 [![Preview of the demo: the banana model turning, its collision shapes, and a test ball dropping onto it](docs/images/demo-preview.gif)](https://cdn.jsdelivr.net/gh/Andhis19shades/Real2Sim@6885d43/docs/video/real2sim-demo.mp4)
 

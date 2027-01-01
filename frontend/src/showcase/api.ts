@@ -1,6 +1,6 @@
 import type { RunDetails, RunSummary } from '../api'
 
-export type ShowcaseModel = RunSummary & { source: string; source_name: string }
+export type ShowcaseModel = RunSummary & { source: string; source_name: string; splats: { file: string; version: string; splat_count: number } | null }
 
 const root = `${import.meta.env.BASE_URL}models`
 // Pictures are already packed, and the vehicle list is small.

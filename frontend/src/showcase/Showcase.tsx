@@ -11,10 +11,12 @@ import type { ShowcaseModel } from './api'
 import { models } from './api'
 
 const ThreePreview = lazy(() => import('../components/ThreePreview'))
+const SplatCanvas = lazy(() => import('../components/SplatCanvas'))
 const AreaPreview = lazy(() => import('../area/AreaPreview'))
 
 const CODE = 'https://github.com/Andhis19shades/Real2Sim'
-const VIEWS: Array<[PreviewMode, string]> = [['mesh', 'Mesh'], ['pointcloud', 'Points'], ['dense', 'Dense points'], ['collision', 'Collision'], ['cameras', 'Cameras']]
+type ModelView = PreviewMode | 'realistic'
+const VIEWS: Array<[ModelView, string]> = [['mesh', 'Mesh'], ['realistic', 'Realistic'], ['pointcloud', 'Points'], ['dense', 'Dense points'], ['collision', 'Collision'], ['cameras', 'Cameras']]
 const AREA_VIEWS: Array<[AreaView, string]> = [['all', 'Buildings'], ['known', 'Mapped heights'], ['ground', 'Ground']]
 const STEPS: Array<[string, string, string]> = [
   ['Check the photos', 'Broken, blurry and near-duplicate photos are found first.', 'OpenCV, FFmpeg'],
@@ -37,7 +39,7 @@ export default function Showcase() {
   const [list, setList] = useState<ShowcaseModel[]>([])
   const [failed, setFailed] = useState(false)
   const [chosen, setChosen] = useState('drone')
-  const [view, setView] = useState<PreviewMode>('mesh')
+  const [view, setView] = useState<ModelView>('mesh')
   const [reset, setReset] = useState(0)
   const [near, setNear] = useState(false)
   const [solid, setSolid] = useState(false)
@@ -162,13 +164,15 @@ export default function Showcase() {
               {place
                 ? <Suspense fallback={<div className="viewer-stage" />}><AreaPreview place={place} view={areaView} resetToken={reset} onFacts={setArea} /></Suspense>
                 : near && model
-                  ? <Suspense fallback={<div className="viewer-stage" />}><ThreePreview runId={model.run_id} artifacts={model.available_artifacts} mode={view} resetToken={reset} /></Suspense>
+                  ? <Suspense fallback={<div className="viewer-stage" />}>{view === 'realistic' && model.splats
+                    ? <SplatCanvas key={model.run_id} runId={model.run_id} file={model.splats.file} version={model.splats.version} splatCount={model.splats.splat_count} resetToken={reset} />
+                    : <ThreePreview runId={model.run_id} artifacts={model.available_artifacts} mode={view === 'realistic' ? 'mesh' : view} resetToken={reset} />}</Suspense>
                   : <div className="viewer-stage" />}
               <div className="viewer-toolbar">
                 <div className="viewer-tabs" role="tablist" aria-label="What to show">
                   {place
                     ? AREA_VIEWS.map(([mode, label]) => <button key={mode} role="tab" aria-selected={areaView === mode} className={areaView === mode ? 'selected' : ''} onClick={() => setAreaView(mode)}>{label}</button>)
-                    : VIEWS.map(([mode, label]) => <button key={mode} role="tab" aria-selected={view === mode} className={view === mode ? 'selected' : ''} onClick={() => setView(mode)}>{label}</button>)}
+                    : VIEWS.filter(([mode]) => mode !== 'realistic' || model?.splats).map(([mode, label]) => <button key={mode} role="tab" aria-selected={view === mode} className={view === mode ? 'selected' : ''} onClick={() => setView(mode)}>{label}</button>)}
                 </div>
                 <button className="icon-button reset-view" aria-label="Reset 3D view" title="Reset view" onClick={() => setReset((value) => value + 1)}><RotateCcw size={16} /></button>
               </div>
@@ -180,7 +184,7 @@ export default function Showcase() {
             {(place || model) && <dl className="model-facts">{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
             {place
               ? <p className="showcase-note">Buildings are simple blocks. Few have a height in the public maps, where a floor counts as 3 m if only floors are listed. Green ones use Google’s 2023 estimate from satellite pictures, often a few metres off. Where neither exists, blocks are grey and all 6 m. Some buildings may be missing or out of date.{area?.sharp === false ? ' This satellite picture shows about 10 m per pixel, so houses are not visible in it.' : ''}{area?.roads ? ' Roads are drawn from the map, not to their real width.' : ''}</p>
-              : <p className="showcase-note">To load quickly, Dense points shows a sample of 400,000 points. The models have no real-world size set, and areas no photo saw have holes.</p>}
+              : <p className="showcase-note">Realistic shows the model as Gaussian splats, soft blobs of colour matched to the photos. They are only for looking at, and blur away from where the photos were taken. To load quickly, Dense points shows a sample of 400,000 points. The models have no real-world size set, and areas no photo saw have holes.</p>}
           </section>
 
           <div id="cars">{drone && <VehiclePhotos runId={drone.run_id} />}</div>

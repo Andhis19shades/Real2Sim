@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js'
 import { api } from '../api'
+import { readArtifact } from '../scene/read'
 import type { ModelPoint } from './RealSize'
 
 export type PreviewMode = 'pointcloud' | 'dense' | 'mesh' | 'collision' | 'cameras' | 'simulation'
@@ -23,17 +24,6 @@ type Props = {
   /** When set, a click on the mesh reports the point that was hit. */
   onPickPoint?: (point: ModelPoint) => void
   marks?: ModelPoint[]
-}
-
-async function readArtifact(url: string, signal?: AbortSignal): Promise<Response> {
-  const response = await fetch(url, { signal })
-  if (!response.ok) throw new Error(`Artifact request failed (${response.status})`)
-  if (!url.endsWith('.gz')) return response
-  // The static showcase stores packed files. Some hosts unpack them on the way, so check the bytes first.
-  const data = await response.arrayBuffer()
-  const mark = new Uint8Array(data, 0, 2)
-  if (mark[0] !== 0x1f || mark[1] !== 0x8b) return new Response(data)
-  return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip')))
 }
 
 // PLYLoader keeps `double` properties as Float64Array, which WebGL cannot upload.

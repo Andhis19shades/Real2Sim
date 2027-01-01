@@ -84,6 +84,24 @@ def write_ply(path: Path, vertices: np.ndarray, faces: np.ndarray | None) -> Non
     write_gzip(path, data)
 
 
+def write_splats(path: Path, splats: np.ndarray) -> None:
+    """Writes gzipped Gaussian splats, rounded in steps too small to see so that the file packs better."""
+    out = splats.copy()
+    turn = np.sqrt(sum(splats[f"rot_{index}"].astype(np.float64) ** 2 for index in range(4)))
+    for name in out.dtype.names:
+        if name in "xyz":  # Keeps 16 significant bits, so splats near the middle stay precise when others are far away.
+            part, power = np.frexp(splats[name])
+            out[name] = np.ldexp(np.round(part * 65_536) / 65_536, power)
+        elif name.startswith("rot_"):
+            out[name] = np.round(splats[name] / turn * 1_024) / 1_024
+        else:
+            steps = 64 if name.startswith("f_rest_") or name == "opacity" else 256
+            out[name] = np.round(splats[name] * steps) / steps
+    header = ["ply", "format binary_little_endian 1.0", f"element vertex {len(out)}"]
+    header += [f"property float {name}" for name in out.dtype.names]
+    write_gzip(path, ("\n".join([*header, "end_header"]) + "\n").encode("ascii") + out.tobytes())
+
+
 def write_gzip(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.with_name(path.name + ".gz").write_bytes(gzip.compress(data, 9, mtime=0))
@@ -126,11 +144,18 @@ def export_run(name: str, run: Path, out: Path) -> dict[str, object]:
     write_json(out / "pointcloud/pointcloud_report.json", {"coordinate_transform_4x4": report["coordinate_transform_4x4"]})
     report = json.loads((run / "reconstruction/reconstruction_report.json").read_text())
     write_json(out / "reconstruction/reconstruction_report.json", {
-        "camera_poses": [{"camera_from_world_4x4": pose["camera_from_world_4x4"]} for pose in report["camera_poses"]],
+        "camera_poses": [{key: pose[key] for key in ("camera_id", "camera_from_world_4x4")} for pose in report["camera_poses"]],
+        "cameras": [{key: camera[key] for key in ("camera_id", "model", "width", "height", "parameters")} for camera in report["cameras"]],
     })
     for hull in sorted((run / "blender/collision").glob("collision_*.obj")):
         write_gzip(out / "blender/collision" / hull.name, hull.read_bytes())
         artifacts.append(f"blender/collision/{hull.name}")
+
+    splats = None
+    if (run / "splats/splats.json").is_file():
+        made = json.loads((run / "splats/splats.json").read_text())
+        write_splats(out / "splats/scene.ply", read_ply(run / "splats/scene.ply")[0])
+        splats = {"file": "splats/scene.ply", "version": made["sha256"][:12], "splat_count": made["splat_count"]}
 
     if (run / "vehicles/vehicles.json").is_file():
         vehicles = json.loads((run / "vehicles/vehicles.json").read_text())
@@ -154,6 +179,7 @@ def export_run(name: str, run: Path, out: Path) -> dict[str, object]:
                                              "sparse_point_count", "simulation_steps", "reprojection_error_px", "collision_component_count")},
         "simulation_passed": json.loads((run / "reports/simulation_report.json").read_text())["status"] == "passed",
         "available_artifacts": artifacts,
+        "splats": splats,
     }
 
 
